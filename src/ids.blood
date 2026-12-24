@@ -1,0 +1,87 @@
+namespace netex
+
+/// Ids of one kind, numbered in order of first mention, so a reference may come before its element.
+/// The texts lie end to end in one buffer: a file has hundreds of thousands of them.
+priv struct Ids {
+    text: std.bytes.Bytes = std.bytes.Bytes.new()
+    ends: Vec<u64> = []
+    hashes: Vec<u32> = []
+    defined: Vec<bool> = []
+    /// Open addressing: an id's number plus one, or 0. The length is a power of two.
+    slots: Vec<u32> = []
+}
+
+priv fn count(ids: Ids) -> u64 { ids.ends.len() }
+
+priv fn view_id(ids: Ids, at: u64) -> [u8] {
+    let from = if at == 0 { 0u64 } else { ids.ends[at - 1] }
+    ids.text.view_range(from, ids.ends[at])
+}
+
+priv fn id_text(ids: Ids, at: u32) -> str {
+    std.text.from_utf8_lossy(view_id(ids, at.to_u64()))
+}
+
+/// The number of `id`, a new one the first time.
+priv fn intern(mut ids: Ids, id: [u8]) -> u32 {
+    if (count(ids) + 1) * 4 > ids.slots.len() * 3 { grow(mut ids) }
+    let hash = (hash_id(id) & 0xFFFF_FFFF).to_u32()
+    let mask = ids.slots.len() - 1
+    let slot = hash.to_u64() & mask
+    while ids.slots[slot] != 0 {
+        let at = ids.slots[slot] - 1
+        if ids.hashes[at.to_u64()] == hash && std.bytes.eq(view_id(ids, at.to_u64()), id) { return at }
+        slot = (slot + 1) & mask
+    }
+    let at = count(ids).to_u32()
+    ids.slots[slot] = at + 1
+    ids.text.push_bytes(id)
+    ids.ends.push(ids.text.len())
+    ids.hashes.push(hash)
+    ids.defined.push(false)
+    at
+}
+
+priv fn grow(mut ids: Ids) {
+    let size = std.num.max(ids.slots.len() * 2, 64)
+    let slots: Vec<u32> = Vec.filled(size, 0u32)
+    for at in 0..count(ids) {
+        let slot = ids.hashes[at].to_u64() & (size - 1)
+        while slots[slot] != 0 { slot = (slot + 1) & (size - 1) }
+        slots[slot] = (at + 1).to_u32()
+    }
+    ids.slots = slots
+}
+
+/// Numbers the `id` of an element, which has to be there and be the only one.
+priv fn define(mut ids: Ids, kind: Kind, id: [u8]) -> u32 fails { Error } {
+    let at = intern(mut ids, id)
+    if id.is_empty() || ids.defined[at.to_u64()] { fail .BadId { kind, id: id_text(ids, at) } }
+    ids.defined[at.to_u64()] = true
+    at
+}
+
+priv fn check_ids(ids: Ids, kind: Kind) fails { Error } {
+    for i in 0..count(ids) {
+        if !ids.defined[i] { fail .Unknown { kind, id: id_text(ids, i.to_u32()) } }
+    }
+}
+
+/// A fast 64-bit hash, eight bytes at a time. Each step keeps different texts different, as far as
+/// 64 bits can.
+@overflow(wrap)
+priv fn hash_id(id: [u8]) -> u64 {
+    let h: u64 = 0x9E37_79B9_7F4A_7C15 ^ id.len()
+    let at: u64 = 0
+    while at + 8 <= id.len() {
+        h = (h ^ std.bytes.load_u64_le(id, at)) * 0xFF51_AFD7_ED55_8CCD
+        h = h ^ (h >> 32)
+        at += 8
+    }
+    let tail: u64 = 0
+    while at < id.len() {
+        tail = (tail << 8) | id[at].to_u64()
+        at += 1
+    }
+    std.hash.mix64(h ^ tail)
+}

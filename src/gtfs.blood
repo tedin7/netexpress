@@ -8,18 +8,14 @@ pub struct GtfsOptions {
     pub timezone: str = ""
     /// Used for operators without a web address: GTFS wants one.
     pub url: str = ""
-}
-
-/// One text file of the feed.
-pub struct GtfsFile {
-    pub name: str
-    pub text: std.bytes.Bytes
+    /// Used as the agency of lines without an operator.
+    pub agency: str = ""
 }
 
 /// Why a journey is not in the feed.
 @derive(Copy, Eq, Show)
 pub enum Reason {
-    /// Its calendar has no day at all.
+    /// Its calendar has no day at all, or it is cancelled.
     NeverRuns
     /// It gives a time for a stop that is not in its pattern.
     StrayTime
@@ -29,6 +25,8 @@ pub enum Reason {
     NoTime
     /// A time before the one at the previous stop.
     BackInTime
+    /// A stop without coordinates. They may be in a separate file of stations.
+    NoPosition
 }
 
 /// A journey left out. `journey` indexes `Timetable.journeys`.
@@ -38,172 +36,241 @@ pub struct Skipped {
     pub reason: Reason
 }
 
-/// A feed, with the journeys it could not hold.
-pub struct Gtfs {
-    pub files: Vec<GtfsFile>
-    pub trips: u64
-    pub skipped: Vec<Skipped>
-}
-
-/// Why no feed was written.
+/// Why no feed can be written.
 @derive(Eq, Show)
 pub enum GtfsError {
     /// Neither the file nor the options give the time zone.
     NoTimezone
+    /// Neither the line, nor its journeys, nor the options name an operator.
+    NoOperator { line: str }
     /// Neither the file nor the options give the web address of this operator.
     NoUrl { operator: str }
     /// A mode with no GTFS route type.
     UnknownMode { line: str, mode: str }
-    /// A used stop without coordinates.
-    NoPosition { stop: str }
-    /// No journey is left.
-    Empty
+    /// No journey is left. `reason` is why the first one is out, or `None` when there was none.
+    Empty { reason: Option<Reason> }
 }
 
-/// The mode of a journey: its own, or the one of its line.
-pub fn Timetable.mode_of(t: Timetable, journey: Journey) -> str {
-    if !journey.mode.is_empty() { return journey.mode.clone() }
-    t.lines[t.patterns[journey.pattern.to_u64()].line.to_u64()].mode.clone()
+/// A GTFS feed about to be written: [[Feed.next]] gives its files a piece at a time, so the whole
+/// text is never in memory.
+pub struct Feed {
+    pub trips: u64
+    pub skipped: Vec<Skipped>
+    priv timezone: str
+    priv url: str
+    /// The agency of lines without an operator.
+    priv spare: Operator
+    priv spare_used: bool
+    /// Per journey, the number of its service, or 0 when it is left out.
+    priv trip_services: Vec<u32>
+    priv services: Vec<Days>
+    priv operator_used: Vec<bool>
+    /// Per line, its GTFS route type, or `NONE` when no trip uses it.
+    priv route_types: Vec<u32>
+    priv stop_used: Vec<bool>
+    priv file: u64
+    priv at: u64
 }
 
-/// Writes the timetable as the text files of a GTFS feed, ready to be zipped.
+/// The files of a feed and their headers, in the order they are written.
+priv const FILES: [(str, str); 7] = [
+    ("agency.txt", "agency_id,agency_name,agency_url,agency_timezone\n"),
+    ("routes.txt", "route_id,agency_id,route_short_name,route_long_name,route_type\n"),
+    ("stops.txt", "stop_id,stop_code,stop_name,stop_lat,stop_lon\n"),
+    ("trips.txt", "route_id,service_id,trip_id,trip_short_name\n"),
+    ("stop_times.txt", "trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type\n"),
+    ("calendar.txt", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n"),
+    ("calendar_dates.txt", "service_id,date,exception_type\n"),
+]
+
+/// Bytes of text after which [[Feed.next]] stops.
+priv const PIECE: u64 = 65_536
+
+/// Prepares the timetable as a GTFS feed. Everything that can go wrong goes wrong here: once there
+/// is a `Feed`, all of it can be written.
 ///
 /// Journeys that run on the same days share one service. A time more than twelve hours before the
 /// previous stop is read as the next day, because some files leave the day offset out.
-pub fn gtfs(t: Timetable, options: GtfsOptions) -> Gtfs fails { GtfsError } {
+pub fn Timetable.feed(t: Timetable, options: GtfsOptions) -> Feed fails { GtfsError } {
     let timezone = if t.timezone.is_empty() { options.timezone.clone() } else { t.timezone.clone() }
     if timezone.is_empty() { fail .NoTimezone }
-    let w = Writer.new(t)
-    let skipped: Vec<Skipped> = []
-    let trips: u64 = 0
+    let f = Feed {
+        trips: 0, skipped: [], timezone, url: options.url.clone(),
+        spare: Operator { id: options.agency.clone(), name: options.agency.clone() }, spare_used: false,
+        trip_services: Vec.filled(t.journeys.len(), 0u32), services: [],
+        operator_used: Vec.filled(t.operators.len(), false), route_types: Vec.filled(t.lines.len(), NONE),
+        stop_used: Vec.filled(t.stops.len(), false), file: 0, at: 0,
+    }
+    let numbers: Map<Days, u32> = Map.new()
     for j in 0..t.journeys.len() {
         if !options.modes.is_empty() && !options.modes.contains(t.mode_of(t.journeys[j])) { continue }
-        if w.trip(t, j) is .Some(reason) { skipped.push(Skipped { journey: j, reason }) } else { trips += 1 }
+        let days = t.days_of(t.journeys[j])
+        if obstacle(t, t.journeys[j], days) is .Some(reason) {
+            f.skipped.push(Skipped { journey: j, reason })
+            continue
+        }
+        f.trips += 1
+        f.trip_services[j] = if numbers.lookup(days) is .Some(n) {
+            n
+        } else {
+            f.services.push(days.clone())
+            let n = f.services.len().to_u32()
+            numbers.insert(days, n)
+            n
+        }
+        let line = t.journeys[j].line.to_u64()
+        if f.route_types[line] == NONE { f.route_types[line] = route_type_of(t, t.journeys[j])? }
+        for p in t.points_of(t.patterns[t.journeys[j].pattern.to_u64()]) { f.stop_used[p.stop.to_u64()] = true }
     }
-    if trips == 0 { fail .Empty }
-    w.routes(t)?
-    w.stops(t)?
-    w.agencies(t, timezone, options.url)?
-    let Writer { agency, routes, stops, trips: trip_rows, stop_times, calendar, exceptions, .. } = move w
-    let files: Vec<GtfsFile> = []
-    files.push(GtfsFile { name: "agency.txt", text: agency })
-    files.push(GtfsFile { name: "routes.txt", text: routes })
-    files.push(GtfsFile { name: "stops.txt", text: stops })
-    files.push(GtfsFile { name: "trips.txt", text: trip_rows })
-    files.push(GtfsFile { name: "stop_times.txt", text: stop_times })
-    files.push(GtfsFile { name: "calendar.txt", text: calendar })
-    files.push(GtfsFile { name: "calendar_dates.txt", text: exceptions })
-    Gtfs { files, trips, skipped }
+    if f.trips == 0 { fail .Empty { reason: if f.skipped.is_empty() { .None } else { .Some(f.skipped[0].reason) } } }
+    check_feed(mut f, t)?
+    f
 }
 
-priv struct Writer {
-    agency: std.bytes.Bytes
-    routes: std.bytes.Bytes
-    stops: std.bytes.Bytes
-    trips: std.bytes.Bytes
-    stop_times: std.bytes.Bytes
-    calendar: std.bytes.Bytes
-    exceptions: std.bytes.Bytes
-    line_used: Vec<bool>
-    stop_used: Vec<bool>
-    services: Map<Vec<u8>, u64>
-}
-
-priv fn header(text: str) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.new()
-    out.push_str(text)
-    out.push_byte('\n')
-    out
-}
-
-priv fn Writer.new(t: Timetable) -> Writer {
-    Writer {
-        agency: header("agency_id,agency_name,agency_url,agency_timezone"),
-        routes: header("route_id,agency_id,route_short_name,route_long_name,route_type"),
-        stops: header("stop_id,stop_code,stop_name,stop_lat,stop_lon"),
-        trips: header("route_id,service_id,trip_id,trip_short_name"),
-        stop_times: header("trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type"),
-        calendar: header("service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date"),
-        exceptions: header("service_id,date,exception_type"),
-        line_used: Vec.filled(t.lines.len(), false),
-        stop_used: Vec.filled(t.stops.len(), false),
-        services: Map.new(),
-    }
-}
-
-/// Writes one journey, or says why it cannot be written. Nothing is written then.
-priv fn Writer.trip(mut w: Writer, t: Timetable, j: u64) -> Option<Reason> {
-    let days = t.days_of(t.journeys[j])
+/// What keeps a journey out of the feed.
+priv fn obstacle(t: Timetable, journey: Journey, days: Days) -> Option<Reason> {
     if days.bits.is_empty() { return .Some(.NeverRuns) }
-    if t.journeys[j].stray_times > 0 { return .Some(.StrayTime) }
-    let id = t.journeys[j].id.clone()
-    let mark = w.stop_times.len()
-    if w.calls(t, j, id) is .Some(reason) {
-        w.stop_times.resize(mark, 0u8)
-        return .Some(reason)
+    if journey.stray_times > 0 { return .Some(.StrayTime) }
+    let calls = t.calls_of(journey)
+    if calls.len() < 2 { return .Some(.TooShort) }
+    let previous: i32 = 0
+    for call in calls {
+        if call.arrival == NO_TIME && call.departure == NO_TIME { return .Some(.NoTime) }
+        let settled = settle(call, previous)
+        if settled.arrival < previous || settled.departure < settled.arrival { return .Some(.BackInTime) }
+        previous = settled.departure
     }
-    for p in t.points_of(t.patterns[t.journeys[j].pattern.to_u64()]) { w.stop_used[p.stop.to_u64()] = true }
-    let line = t.patterns[t.journeys[j].pattern.to_u64()].line.to_u64()
-    w.line_used[line] = true
-    let service = w.service(days)
-    field(mut w.trips, t.lines[line].id)
-    w.trips.push_byte(',')
-    w.trips.push_u64(service)
-    w.trips.push_byte(',')
-    field(mut w.trips, id)
-    w.trips.push_byte(',')
-    field(mut w.trips, t.journeys[j].name)
-    w.trips.push_byte('\n')
-    .None
-}
-
-priv fn Writer.calls(mut w: Writer, t: Timetable, j: u64, id: str) -> Option<Reason> {
-    let points = t.points_of(t.patterns[t.journeys[j].pattern.to_u64()])
-    let calls = t.calls_of(t.journeys[j])
-    if points.len() < 2 { return .Some(.TooShort) }
-    let previous: i64 = 0
-    for i in 0..points.len() {
-        let arrival = calls[i].arrival
-        let departure = calls[i].departure
-        if arrival == NO_TIME { arrival = departure }
-        if departure == NO_TIME { departure = arrival }
-        if arrival == NO_TIME { return .Some(.NoTime) }
-        arrival = next_day(arrival, previous)
-        if arrival < previous { return .Some(.BackInTime) }
-        departure = next_day(departure, arrival)
-        if departure < arrival { return .Some(.BackInTime) }
-        previous = departure
-        field(mut w.stop_times, id)
-        w.stop_times.push_byte(',')
-        clock(mut w.stop_times, arrival)
-        w.stop_times.push_byte(',')
-        clock(mut w.stop_times, departure)
-        w.stop_times.push_byte(',')
-        field(mut w.stop_times, t.stops[points[i].stop.to_u64()].id)
-        w.stop_times.push_byte(',')
-        w.stop_times.push_u64(points[i].order.to_u64())
-        w.stop_times.push_str(if points[i].board { ",0" } else { ",1" })
-        w.stop_times.push_str(if points[i].alight { ",0\n" } else { ",1\n" })
+    for p in t.points_of(t.patterns[journey.pattern.to_u64()]) {
+        let s = p.stop.to_u64()
+        if t.stops[s].lat.is_empty() || t.stops[s].lon.is_empty() { return .Some(.NoPosition) }
     }
     .None
 }
 
-priv fn next_day(time: i64, previous: i64) -> i64 {
+/// Both times of a call, with a missing one copied from the other and a missing day added.
+priv fn settle(call: Call, previous: i32) -> Call {
+    let arrival = next_day(if call.arrival == NO_TIME { call.departure } else { call.arrival }, previous)
+    Call { arrival, departure: next_day(if call.departure == NO_TIME { call.arrival } else { call.departure }, arrival) }
+}
+
+priv fn next_day(time: i32, previous: i32) -> i32 {
     if previous - time > DAY / 2 { time + DAY } else { time }
 }
 
-/// The service number of these days. New ones go to calendar.txt as the week they mostly follow,
-/// and to calendar_dates.txt where they differ from it.
-priv fn Writer.service(mut w: Writer, days: Days) -> u64 {
-    let key = std.bytes.Bytes.new()
-    key.push_i64(days.first)
-    key.push_byte(':')
-    key.push_bytes(days.bits)
-    let key = std.bytes.Bytes.into_vec(move key)
-    if w.services.lookup(key) is .Some(n) { return n }
-    let n = w.services.len() + 1
-    w.services.insert(key, n)
+/// The route type of the journey's line, or of the journey itself when its line has no known mode.
+priv fn route_type_of(t: Timetable, journey: Journey) -> u32 fails { GtfsError } {
+    let line = t.lines[journey.line.to_u64()].clone()
+    if route_type(line.mode) is .Some(n) { return n.to_u32() }
+    if route_type(journey.mode) is .Some(n) { return n.to_u32() }
+    fail .UnknownMode { line: line.id.clone(), mode: line.mode.clone() }
+}
 
+priv fn check_feed(mut f: Feed, t: Timetable) fails { GtfsError } {
+    for i in 0..t.lines.len() {
+        if f.route_types[i] == NONE { continue }
+        if t.lines[i].operator != NONE {
+            f.operator_used[t.lines[i].operator.to_u64()] = true
+        } else if f.spare.id.is_empty() {
+            fail .NoOperator { line: t.lines[i].id.clone() }
+        } else {
+            f.spare_used = true
+        }
+    }
+    if f.spare_used && f.url.is_empty() { fail .NoUrl { operator: f.spare.id.clone() } }
+    for i in 0..t.operators.len() {
+        if f.operator_used[i] && t.operators[i].url.is_empty() && f.url.is_empty() {
+            fail .NoUrl { operator: t.operators[i].id.clone() }
+        }
+    }
+}
+
+/// Adds the next piece of the feed to `out` and gives the name of the file it belongs to. The
+/// pieces of one file follow each other. `None` when everything has been written.
+pub fn Feed.next(mut f: Feed, t: Timetable, mut out: std.bytes.Bytes) -> Option<str> {
+    if f.file >= FILES.len() { return .None }
+    let (name, header) = FILES[f.file]
+    if f.at == 0 { out.push_str(header) }
+    let rows = match f.file {
+        0 => t.operators.len() + 1,
+        1 => t.lines.len(),
+        2 => t.stops.len(),
+        3 | 4 => t.journeys.len(),
+        _ => f.services.len(),
+    }
+    let full = out.len() + PIECE
+    while f.at < rows && out.len() < full {
+        let i = f.at
+        match f.file {
+            0 if i == t.operators.len() => if f.spare_used { agency(mut out, f.spare, f.timezone, f.url) },
+            0 => if f.operator_used[i] { agency(mut out, t.operators[i], f.timezone, f.url) },
+            1 => if f.route_types[i] != NONE { route(mut out, t.lines[i], if t.lines[i].operator == NONE { f.spare.id.clone() } else { t.operators[t.lines[i].operator.to_u64()].id.clone() }, f.route_types[i]) },
+            2 => if f.stop_used[i] { stop(mut out, t.stops[i]) },
+            3 => if f.trip_services[i] != 0 { trip(mut out, t, t.journeys[i], f.trip_services[i]) },
+            4 => if f.trip_services[i] != 0 { stop_times(mut out, t, t.journeys[i]) },
+            5 => calendar(mut out, f.services[i], i + 1),
+            _ => exceptions(mut out, f.services[i], i + 1),
+        }
+        f.at += 1
+    }
+    if f.at >= rows {
+        f.file += 1
+        f.at = 0
+    }
+    .Some(name.clone())
+}
+
+priv fn agency(mut out: std.bytes.Bytes, operator: Operator, timezone: str, url: str) {
+    field(mut out, operator.id, ',')
+    field(mut out, operator.name, ',')
+    field(mut out, if operator.url.is_empty() { url } else { operator.url }, ',')
+    field(mut out, timezone, '\n')
+}
+
+priv fn route(mut out: std.bytes.Bytes, line: Line, agency_id: str, kind: u32) {
+    field(mut out, line.id, ',')
+    field(mut out, agency_id, ',')
+    field(mut out, if line.short_name.is_empty() { line.public_code } else { line.short_name }, ',')
+    field(mut out, line.name, ',')
+    out.push_u64(kind.to_u64())
+    out.push_byte('\n')
+}
+
+priv fn stop(mut out: std.bytes.Bytes, s: Stop) {
+    field(mut out, s.id, ',')
+    field(mut out, s.public_code, ',')
+    field(mut out, s.name, ',')
+    field(mut out, s.lat, ',')
+    field(mut out, s.lon, '\n')
+}
+
+priv fn trip(mut out: std.bytes.Bytes, t: Timetable, journey: Journey, service: u32) {
+    field(mut out, t.lines[journey.line.to_u64()].id, ',')
+    out.push_u64(service.to_u64())
+    out.push_byte(',')
+    field(mut out, journey.id, ',')
+    field(mut out, journey.name, '\n')
+}
+
+priv fn stop_times(mut out: std.bytes.Bytes, t: Timetable, journey: Journey) {
+    let points = t.points_of(t.patterns[journey.pattern.to_u64()])
+    let calls = t.calls_of(journey)
+    let previous: i32 = 0
+    for i in 0..points.len() {
+        let call = settle(calls[i], previous)
+        previous = call.departure
+        field(mut out, journey.id, ',')
+        clock(mut out, call.arrival)
+        clock(mut out, call.departure)
+        field(mut out, t.stops[points[i].stop.to_u64()].id, ',')
+        out.push_u64(points[i].order.to_u64())
+        out.push_str(if points[i].board { ",0" } else { ",1" })
+        out.push_str(if points[i].alight { ",0\n" } else { ",1\n" })
+    }
+}
+
+/// The weekdays on which these days run more often than not. calendar.txt holds this rule, and
+/// calendar_dates.txt the days that break it.
+priv fn usual_week(days: Days) -> [bool; 7] {
     let runs: [u64; 7] = [0, 0, 0, 0, 0, 0, 0]
     let total: [u64; 7] = [0, 0, 0, 0, 0, 0, 0]
     for i in 0..days.bits.len() {
@@ -211,73 +278,32 @@ priv fn Writer.service(mut w: Writer, days: Days) -> u64 {
         total[d] += 1
         if days.bits[i] == '1' { runs[d] += 1 }
     }
-    w.calendar.push_u64(n)
-    for d in 0..7 { w.calendar.push_str(if runs[d] * 2 > total[d] { ",1" } else { ",0" }) }
-    w.calendar.push_byte(',')
-    date(mut w.calendar, days.first)
-    w.calendar.push_byte(',')
-    date(mut w.calendar, days.first + days.bits.len().to_i64() - 1)
-    w.calendar.push_byte('\n')
+    let week = [false, false, false, false, false, false, false]
+    for d in 0..7 { week[d] = runs[d] * 2 > total[d] }
+    week
+}
+
+priv fn calendar(mut out: std.bytes.Bytes, days: Days, service: u64) {
+    out.push_u64(service)
+    let week = usual_week(days)
+    for d in 0..7 { out.push_str(if week[d] { ",1" } else { ",0" }) }
+    out.push_byte(',')
+    date(mut out, days.first)
+    out.push_byte(',')
+    date(mut out, days.first + days.bits.len().to_i64() - 1)
+    out.push_byte('\n')
+}
+
+priv fn exceptions(mut out: std.bytes.Bytes, days: Days, service: u64) {
+    let week = usual_week(days)
     for i in 0..days.bits.len() {
         let day = days.first + i.to_i64()
-        let d = weekday(day)
         let running = days.bits[i] == '1'
-        if running == (runs[d] * 2 > total[d]) { continue }
-        w.exceptions.push_u64(n)
-        w.exceptions.push_byte(',')
-        date(mut w.exceptions, day)
-        w.exceptions.push_str(if running { ",1\n" } else { ",2\n" })
-    }
-    n
-}
-
-priv fn Writer.routes(mut w: Writer, t: Timetable) fails { GtfsError } {
-    for i in 0..t.lines.len() {
-        if !w.line_used[i] { continue }
-        let line = t.lines[i].clone()
-        let .Some(kind) = route_type(line.mode) else { fail .UnknownMode { line: line.id.clone(), mode: line.mode.clone() } }
-        field(mut w.routes, line.id)
-        w.routes.push_byte(',')
-        if line.operator != NONE { field(mut w.routes, t.operators[line.operator.to_u64()].id) }
-        w.routes.push_byte(',')
-        field(mut w.routes, line.short_name)
-        w.routes.push_byte(',')
-        field(mut w.routes, line.name)
-        w.routes.push_byte(',')
-        w.routes.push_u64(kind)
-        w.routes.push_byte('\n')
-    }
-}
-
-priv fn Writer.stops(mut w: Writer, t: Timetable) fails { GtfsError } {
-    for i in 0..t.stops.len() {
-        if !w.stop_used[i] { continue }
-        let stop = t.stops[i].clone()
-        if stop.lat.is_empty() || stop.lon.is_empty() { fail .NoPosition { stop: stop.id.clone() } }
-        field(mut w.stops, stop.id)
-        w.stops.push_byte(',')
-        field(mut w.stops, stop.public_code)
-        w.stops.push_byte(',')
-        field(mut w.stops, stop.name)
-        w.stops.push_byte(',')
-        field(mut w.stops, stop.lat)
-        w.stops.push_byte(',')
-        field(mut w.stops, stop.lon)
-        w.stops.push_byte('\n')
-    }
-}
-
-priv fn Writer.agencies(mut w: Writer, t: Timetable, timezone: str, url: str) fails { GtfsError } {
-    for operator in t.operators {
-        if operator.url.is_empty() && url.is_empty() { fail .NoUrl { operator: operator.id.clone() } }
-        field(mut w.agency, operator.id)
-        w.agency.push_byte(',')
-        field(mut w.agency, operator.name)
-        w.agency.push_byte(',')
-        field(mut w.agency, if operator.url.is_empty() { url } else { operator.url })
-        w.agency.push_byte(',')
-        field(mut w.agency, timezone)
-        w.agency.push_byte('\n')
+        if running == week[weekday(day)] { continue }
+        out.push_u64(service)
+        out.push_byte(',')
+        date(mut out, day)
+        out.push_str(if running { ",1\n" } else { ",2\n" })
     }
 }
 
@@ -294,15 +320,23 @@ priv fn route_type(mode: str) -> Option<u64> {
     .None
 }
 
-/// A CSV field, quoted only when it has to be.
-priv fn field(mut out: std.bytes.Bytes, s: str) {
-    if !s.contains(",") && !s.contains("\"") && !s.contains("\n") && !s.contains("\r") {
+/// A CSV field and what follows it, quoted only when it has to be.
+priv fn field(mut out: std.bytes.Bytes, s: str, end: u8) {
+    if needs_quotes(s) {
+        out.push_byte('"')
+        out.push_str(s.replace("\"", "\"\""))
+        out.push_byte('"')
+    } else {
         out.push_str(s)
-        return
     }
-    out.push_byte('"')
-    out.push_str(s.replace("\"", "\"\""))
-    out.push_byte('"')
+    out.push_byte(end)
+}
+
+priv fn needs_quotes(s: [u8]) -> bool {
+    for b in s {
+        if b == ',' || b == '"' || b == '\n' || b == '\r' { return true }
+    }
+    false
 }
 
 priv fn two(mut out: std.bytes.Bytes, n: i64) {
@@ -310,12 +344,15 @@ priv fn two(mut out: std.bytes.Bytes, n: i64) {
     out.push_i64(n)
 }
 
-priv fn clock(mut out: std.bytes.Bytes, seconds: i64) {
-    two(mut out, seconds / 3_600)
+/// `HH:MM:SS` and a comma. The hours go on after 24.
+priv fn clock(mut out: std.bytes.Bytes, seconds: i32) {
+    let s = seconds.to_i64()
+    two(mut out, s / 3_600)
     out.push_byte(':')
-    two(mut out, seconds / 60 % 60)
+    two(mut out, s / 60 % 60)
     out.push_byte(':')
-    two(mut out, seconds % 60)
+    two(mut out, s % 60)
+    out.push_byte(',')
 }
 
 priv fn date(mut out: std.bytes.Bytes, day: i64) {

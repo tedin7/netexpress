@@ -1,7 +1,7 @@
 namespace netex
 
 /// Marks a `Call` side the file gives no time for.
-pub const NO_TIME: i64 = -1
+pub const NO_TIME: i32 = -1
 
 /// Marks a reference the file leaves out, such as a line without an operator.
 pub const NONE: u32 = 0xFFFF_FFFF
@@ -20,10 +20,12 @@ pub struct Line {
     pub short_name: str = ""
     pub public_code: str = ""
     pub mode: str = ""
+    /// Its own operator, or the one of its first journey.
     pub operator: u32 = NONE
 }
 
-/// A stop. The coordinates are the decimal text of the file, so no digit is lost.
+/// A stop. The coordinates are the decimal text of the file, so no digit is lost. They come from
+/// the quay or stop place it is assigned to when it has none.
 pub struct Stop {
     pub id: str = ""
     pub name: str = ""
@@ -42,9 +44,9 @@ pub struct Point {
 }
 
 /// The stops a journey makes, in order: `Timetable.points_of` gives them.
+@derive(Copy)
 pub struct Pattern {
-    pub id: str = ""
-    pub line: u32 = NONE
+    priv line: u32 = NONE
     priv first: u64 = 0
     priv count: u64 = 0
 }
@@ -52,30 +54,37 @@ pub struct Pattern {
 /// Seconds after midnight of the service day, 86,400 and more after the next midnight, or `NO_TIME`.
 @derive(Copy)
 pub struct Call {
-    pub arrival: i64
-    pub departure: i64
+    pub arrival: i32
+    pub departure: i32
 }
 
-/// One vehicle journey. `name` is what the publisher puts there, often the train number.
+/// One vehicle journey. `name` is what the publisher puts there, often the train number; without
+/// one, it is the advertised train number.
 pub struct Journey {
     pub id: str = ""
     pub name: str = ""
     pub mode: str = ""
+    pub line: u32 = NONE
     pub pattern: u32 = NONE
     /// Times given for stops outside the pattern. Such a journey cannot be trusted.
-    pub stray_times: u64 = 0
+    pub stray_times: u32 = 0
+    /// Cancelled or replaced on every day.
+    pub cancelled: bool = false
     priv first_call: u64 = 0
     priv first_day_type: u64 = 0
-    priv day_types: u64 = 0
+    priv day_types: u32 = 0
+    priv dates: u32 = 0
+    priv first_date: u64 = 0
 }
 
 /// Days as one byte each, `'1'` or `'0'`, from `first` (days after 1970-01-01).
+@derive(Eq, Hash)
 pub struct Days {
     pub first: i64 = 0
     pub bits: Vec<u8> = []
 }
 
-/// A whole file. References between the lists are indexes, all checked by `Reader.finish`.
+/// A whole timetable. References between the lists are indexes, all checked by `Reader.finish`.
 pub struct Timetable {
     pub timezone: str = ""
     pub operators: Vec<Operator> = []
@@ -85,11 +94,14 @@ pub struct Timetable {
     pub journeys: Vec<Journey> = []
     priv points: Vec<Point> = []
     priv calls: Vec<Call> = []
-    priv periods: Vec<Days> = []
     priv day_types: Vec<u32> = []
-    /// Periods of day type `d`: `day_periods[day_starts[d]..day_starts[d + 1]]`.
-    priv day_starts: Vec<u64> = []
-    priv day_periods: Vec<u32> = []
+    /// Rules of day type `d`: `rules[rule_starts[d]..rule_starts[d + 1]]`.
+    priv rule_starts: Vec<u64> = []
+    priv rules: Vec<Rule> = []
+    /// The day bits of every rule that has some, end to end.
+    priv bits: Vec<u8> = []
+    /// Single dates, grouped by journey.
+    priv dates: Vec<i32> = []
 }
 
 /// The stops of `pattern`, in travel order.
@@ -103,15 +115,50 @@ pub fn Timetable.calls_of(t: Timetable, journey: Journey) -> [Call] {
     t.calls[journey.first_call..journey.first_call + count]
 }
 
+/// The mode of a journey: its own, or the one of its line.
+pub fn Timetable.mode_of(t: Timetable, journey: Journey) -> str {
+    if !journey.mode.is_empty() { return journey.mode.clone() }
+    t.lines[journey.line.to_u64()].mode.clone()
+}
+
 /// The days `journey` runs, from the first to the last one. Empty when it never runs.
 pub fn Timetable.days_of(t: Timetable, journey: Journey) -> Days {
-    let all = Days {}
-    for k in journey.first_day_type..journey.first_day_type + journey.day_types {
-        let d = t.day_types[k].to_u64()
-        for p in t.day_starts[d]..t.day_starts[d + 1] {
-            merge_days(mut all, t.periods[t.day_periods[p].to_u64()])
+    if journey.cancelled { return Days {} }
+    let types = t.day_types[journey.first_day_type..journey.first_day_type + journey.day_types.to_u64()]
+    let dates = t.dates[journey.first_date..journey.first_date + journey.dates.to_u64()]
+    let from = std.i32.MAX
+    let to = std.i32.MIN
+    for d in types {
+        for rule in t.rules_of(d) {
+            if !rule.available || rule.count == 0 { continue }
+            from = std.num.min(from, rule.first)
+            to = std.num.max(to, rule.first + rule.count)
         }
     }
-    trim_days(mut all)
-    all
+    for day in dates {
+        from = std.num.min(from, day)
+        to = std.num.max(to, day + 1)
+    }
+    if from >= to { return Days {} }
+    let bits: Vec<u8> = Vec.filled((to - from).to_u64(), '0')
+    for d in types {
+        // What a day type takes away counts for that day type only.
+        let own: Vec<u8> = Vec.filled(bits.len(), '0')
+        for rule in t.rules_of(d) {
+            if rule.available { mark(mut own, from, t.bits, rule, '1') }
+        }
+        for rule in t.rules_of(d) {
+            if !rule.available { mark(mut own, from, t.bits, rule, '0') }
+        }
+        for i in 0..own.len() {
+            if own[i] == '1' { bits[i] = '1' }
+        }
+    }
+    for day in dates { bits[(day - from).to_u64()] = '1' }
+    trimmed(from, bits)
+}
+
+priv fn Timetable.rules_of(t: Timetable, day_type: u32) -> [Rule] {
+    let d = day_type.to_u64()
+    t.rules[t.rule_starts[d]..t.rule_starts[d + 1]]
 }

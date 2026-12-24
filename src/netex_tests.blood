@@ -59,11 +59,24 @@ priv fn read(text: str, step: u64) -> Timetable fails { Error } {
     Reader.finish(move r)?
 }
 
-priv fn file(feed: Gtfs, name: str) -> str {
-    for f in feed.files {
-        if f.name == name { return std.text.from_utf8_lossy(f.text.view_of()) }
+/// A feed written out, file by file.
+priv struct Written { trips: u64, skipped: Vec<Skipped>, files: Map<str, str> }
+
+priv fn gtfs(t: Timetable, options: GtfsOptions) -> Written fails { GtfsError } {
+    let feed = t.feed(options)?
+    let files: Map<str, str> = Map.new()
+    loop {
+        let piece = std.bytes.Bytes.new()
+        let .Some(name) = feed.next(t, mut piece) else { break }
+        let text = files.lookup(name) ?? ""
+        text.push(std.text.from_utf8_lossy(piece.view_of()))
+        files.insert(name, text)
     }
-    "missing"
+    Written { trips: feed.trips, skipped: feed.skipped.clone(), files }
+}
+
+priv fn file(feed: Written, name: str) -> str {
+    feed.files.lookup(name) ?? "missing"
 }
 
 priv fn refusal(text: str) -> Option<Error> {
@@ -131,14 +144,16 @@ test "one broken journey does not lose the others" {
     assert stray.skipped[0].reason == .StrayTime
     let back = gtfs(read(SAMPLE.replace("23:58:00", "22:58:00"), 4_096)?, GtfsOptions {})?
     assert back.skipped[0].reason == .BackInTime
+    let lost = gtfs(read(SAMPLE.replace("<Latitude>46.0</Latitude>", ""), 4_096)?, GtfsOptions {})?
+    assert lost.skipped[0].reason == .NoPosition
     assert !file(back, "stop_times.txt").contains("j:night")
 }
 
 test "the cut between chunks changes nothing" (seed: u64) {
     let whole = gtfs(read(SAMPLE, 1_000_000)?, GtfsOptions {})?
     let cut = gtfs(read(SAMPLE, seed + 1)?, GtfsOptions {})?
-    for i in 0..whole.files.len() {
-        assert std.bytes.cmp(whole.files[i].text, cut.files[i].text) == .Equal
+    for name in ["agency.txt", "routes.txt", "stops.txt", "trips.txt", "stop_times.txt", "calendar.txt", "calendar_dates.txt"] {
+        assert file(whole, name) == file(cut, name)
     }
 }
 
@@ -149,12 +164,63 @@ test "files that cannot be trusted are refused" {
     assert refusal("<A><Line/></A>") == .Some(.BadId { kind: .Line, id: "" })
     assert refusal(SAMPLE.replace("id=\"s:lugano\"", "id=\"s:other\"")) == .Some(.Unknown { kind: .Stop, id: "s:lugano" })
     assert refusal(SAMPLE.replace("id=\"p:night\"", "id=\"p:day\"")) == .Some(.Unknown { kind: .Pattern, id: "p:night" })
-    assert refusal(SAMPLE.replace("<OperatingPeriodRef ref=\"u:never\"/>", "<Date>2026-12-13</Date>")) == .Some(.Unsupported { id: "a:2" })
+    assert refusal(SAMPLE.replace("<OperatingPeriodRef ref=\"u:never\"/>", "")) == .Some(.Unknown { kind: .Period, id: "" })
+    assert refusal(SAMPLE.replace("<DayTypeRef ref=\"d:never\"/></dayTypes>", "<DayTypeRef ref=\"d:x\"/></dayTypes>")) == .Some(.Unknown { kind: .DayType, id: "d:x" })
     assert refusal(SAMPLE.replace("0111110011111000", "01x")) == .Some(.BadValue { id: "u:week", value: "01x" })
-    assert refusal(SAMPLE.replace("23:58:00", "23:61:00")) == .Some(.BadValue { id: "p:2", value: "23:61:00" })
+    assert refusal(SAMPLE.replace("23:58:00", "23:61:00")) == .Some(.BadValue { id: "j:night", value: "23:61:00" })
     assert refusal(SAMPLE.replace("2026-12-13T00:00:00</FromDate><ValidDayBits>000", "2026-02-30</FromDate><ValidDayBits>1"))
         == .Some(.BadValue { id: "u:never", value: "2026-02-30" })
     assert refusal("<A></A></A>") == .Some(.Unbalanced)
+}
+
+/// The Nordic way: stations in a file of their own, days as a week with exceptions or one by one.
+priv const STATIONS: str = """
+<PublicationDelivery><StopPlace id="n:1"><Centroid><Location><Longitude>10.0</Longitude><Latitude>59.0</Latitude></Location></Centroid>
+  <quays><Quay id="q:1"><Centroid><Location><Longitude>10.1</Longitude><Latitude>59.1</Latitude></Location></Centroid></Quay></quays></StopPlace>
+</PublicationDelivery>
+"""
+
+priv const NORDIC: str = """
+<PublicationDelivery><TimeZone>Europe/Oslo</TimeZone>
+<Operator id="o"><Name>Vy</Name><Url>https://example.com</Url></Operator>
+<Line id="l"><Name>Bergensbanen</Name><TransportMode>rail</TransportMode><PublicCode>F4</PublicCode></Line>
+<ScheduledStopPoint id="s:1"><Name>Oslo S</Name></ScheduledStopPoint><ScheduledStopPoint id="s:2"><Name>Bergen</Name></ScheduledStopPoint>
+<PassengerStopAssignment id="x"><ScheduledStopPointRef ref="s:1"/><StopPlaceRef ref="n:1"/><QuayRef ref="q:1"/></PassengerStopAssignment>
+<PassengerStopAssignment id="y"><ScheduledStopPointRef ref="s:2"/><StopPlaceRef ref="n:1"/></PassengerStopAssignment>
+<DayType id="weekend"><properties><PropertyOfDay><DaysOfWeek>Saturday Sunday</DaysOfWeek></PropertyOfDay></properties></DayType>
+<OperatingPeriod id="p"><FromDate>2026-12-14T00:00:00</FromDate><ToDate>2026-12-27T00:00:00</ToDate></OperatingPeriod>
+<DayTypeAssignment id="1"><OperatingPeriodRef ref="p"/><DayTypeRef ref="weekend"/></DayTypeAssignment>
+<DayTypeAssignment id="2"><Date>2026-12-26</Date><DayTypeRef ref="weekend"/><isAvailable>false</isAvailable></DayTypeAssignment>
+<DayTypeAssignment id="3"><Date>2026-12-23</Date><DayTypeRef ref="weekend"/></DayTypeAssignment>
+<OperatingDay id="d:24"><CalendarDate>2026-12-24</CalendarDate></OperatingDay><OperatingDay id="d:25"><CalendarDate>2026-12-25</CalendarDate></OperatingDay>
+<JourneyPattern id="jp"><StopPointInJourneyPattern id="a" order="1"><ScheduledStopPointRef ref="s:1"/></StopPointInJourneyPattern>
+  <StopPointInJourneyPattern id="b" order="2"><ScheduledStopPointRef ref="s:2"/></StopPointInJourneyPattern></JourneyPattern>
+<DatedServiceJourney id="1"><ServiceJourneyRef ref="j:dated"/><OperatingDayRef ref="d:24"/></DatedServiceJourney>
+<DatedServiceJourney id="2"><ServiceAlteration>cancellation</ServiceAlteration><ServiceJourneyRef ref="j:dated"/><OperatingDayRef ref="d:25"/></DatedServiceJourney>
+<ServiceJourney id="j:week"><dayTypes><DayTypeRef ref="weekend"/></dayTypes>TIMES<trainNumbers><TrainNumberRef ref="t"/></trainNumbers></ServiceJourney>
+<ServiceJourney id="j:dated"><Name>61</Name>TIMES</ServiceJourney>
+<TrainNumber id="t"><ForAdvertisement>601</ForAdvertisement></TrainNumber>
+</PublicationDelivery>
+"""
+
+test "days as a week with exceptions or one by one, and stations in their own file" {
+    let times = "<JourneyPatternRef ref=\"jp\"/><OperatorRef ref=\"o\"/><LineRef ref=\"l\"/><passingTimes><TimetabledPassingTime><PointInJourneyPatternRef ref=\"a\"/><DepartureTime>08:00:00</DepartureTime></TimetabledPassingTime><TimetabledPassingTime><PointInJourneyPatternRef ref=\"b\"/><ArrivalTime>15:00:00</ArrivalTime></TimetabledPassingTime></passingTimes>"
+    let r = Reader.new()
+    r.push(std.bytes.of_str(NORDIC.replace("TIMES", times).trim()))?
+    r.next_file()?
+    r.push(std.bytes.of_str(STATIONS.trim()))?
+    let feed = gtfs(Reader.finish(move r)?, GtfsOptions {})?
+    assert file(feed, "trips.txt") == "route_id,service_id,trip_id,trip_short_name\nl,1,j:dated,61\nl,2,j:week,601\n"
+    assert file(feed, "routes.txt").ends_with("\nl,o,F4,Bergensbanen,2\n")
+    assert file(feed, "stops.txt").ends_with("\ns:1,,Oslo S,59.1,10.1\ns:2,,Bergen,59.0,10.0\n")
+    // One runs on the 24th only. The other on the 19th, 20th, 23rd and 27th: a week of Wednesdays
+    // and Sundays, and a Saturday added by hand.
+    assert file(feed, "calendar.txt").trim() == """
+service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date
+1,0,0,0,1,0,0,0,20261224,20261224
+2,0,0,1,0,0,0,1,20261219,20261227
+""".trim()
+    assert file(feed, "calendar_dates.txt") == "service_id,date,exception_type\n2,20261219,1\n"
 }
 
 test "leap days and centuries" {

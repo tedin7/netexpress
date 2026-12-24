@@ -5,5 +5,8 @@ Package {
     src: "."
     entry: "netex2gtfs.main"
     caps: [.Env, .Fs, .Stdio]
-    deps: [Dep { name: "netex", source: .Path { path: ".." } }]
+    deps: [
+        Dep { name: "netex", source: .Path { path: ".." } }
+        Dep { name: "zip", source: .Blood }
+    ]
 }

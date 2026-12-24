@@ -2,7 +2,7 @@
 
 Reads [NeTEx](https://netex-cen.eu) timetables, the European standard for public transport data, in pure [Blood](https://github.com/anomalyco/blood), and writes them as [GTFS](https://gtfs.org).
 
-It reads the file a chunk at a time, so memory follows the timetable and not the size of the XML. No `unsafe`, no FFI, `caps: []`. The only dependency is Blood's own `xml`.
+It reads files a chunk at a time and writes the feed a piece at a time, so memory follows the timetable and not the size of the XML. No `unsafe`, no FFI, `caps: []`. The only dependency is Blood's own `xml`.
 
 ## Install
 
@@ -23,11 +23,18 @@ for journey in timetable.journeys {
     let days = timetable.days_of(journey)       // the days it runs
 }
 
-let feed = netex.gtfs(timetable, netex.GtfsOptions { modes: ["rail"] })?
-for f in feed.files { save(f.name, f.text) }    // agency.txt, stops.txt, trips.txt...
+let feed = timetable.feed(netex.GtfsOptions { modes: ["rail"] })?
+let piece = std.bytes.Bytes.new()
+loop {
+    piece.clear()
+    let .Some(name) = feed.next(timetable, mut piece) else { break }
+    append(name, piece)                         // agency.txt, routes.txt, stops.txt, trips.txt...
+}
 ```
 
-`finish` checks every reference: a journey that names a missing pattern, or a pattern that names a missing stop, is an error. A single journey that GTFS cannot hold (no running day, a stop without a time, times that go back) is left out and listed in `feed.skipped` with the reason.
+Some publishers split a timetable: a file for each line, one for what they share, one for the stations. Call `reader.next_file()` between them.
+
+`finish` checks every reference: a journey that names a missing pattern, or a pattern that names a missing stop, is an error. A single journey that GTFS cannot hold (no running day, cancelled, a stop without a time or a position, times that go back) is left out and listed in `feed.skipped` with the reason.
 
 ## Command line
 
@@ -36,28 +43,38 @@ for f in feed.files { save(f.name, f.text) }    // agency.txt, stops.txt, trips.
 ```sh
 blood build netex2gtfs.main -o netex2gtfs
 ./netex2gtfs --mode rail timetable.xml.gz gtfs/
+./netex2gtfs line-files.zip stations.zip gtfs/
 ```
 
-`--timezone` and `--url` fill in what GTFS requires and some files leave out. Zip the folder to get a feed.
+`--timezone`, `--url` and `--agency` fill in what GTFS requires and some files leave out. Zip the folder to get a feed. A `.zip` input is held in memory while it is read, `.xml` and `.xml.gz` are not.
 
 ## Tested on
 
-The national files of Trenitalia, Italo and Trenord from the Italian National Access Point (December 2026), against an independent TypeScript parser used in production: 18,908 rail trips, 229,866 stop times, and every running day, name and coordinate were the same.
+Real files of December 2026, compared trip by trip:
+
+| Country | Files | Compared with | Result |
+|---|---|---|---|
+| Italy | Trenitalia, Italo, Trenord | an independent TypeScript parser used in production | 18,908 trips, no difference |
+| Norway | Flytoget, Go-Ahead, SJ, Vy, Vy Buss | the operators' official GTFS | 31,958 trips on 185,419 running days, no difference in days, times or positions |
+| France | SNCF | the XML, read by a second small parser | 48,616 trips, no difference in days or times; the 258 left out are marked as cancelled |
+
+SNCF's own GTFS is a separate publication: 99.8% of its train runs match these.
 
 | File | XML | Time | Peak memory |
 |---|---|---|---|
-| Trenitalia | 324 MB | 1.7 s | 169 MB |
-| Trenord | 34 MB | 0.15 s | 22 MB |
-| Italo | 12 MB | 0.06 s | 12 MB |
+| SNCF (zip) | 595 MB | 2.0 s | 92 MB |
+| Trenitalia | 324 MB | 1.0 s | 27 MB |
+| Trenord | 34 MB | 0.12 s | 7 MB |
+| Italo | 12 MB | 0.04 s | 5 MB |
 
-From gzip to GTFS files, one thread, on a shared server.
+From compressed file to GTFS files, one thread, on a shared server.
 
 ## Limits
 
-- The European Passenger Information Profile (EPIP) only, with `UicOperatingPeriod` calendars. Calendars made of single dates or weekday rules, as in the Nordic profile, fail with `Unsupported`.
-- It has not been tried on files from other countries. Reports are welcome.
-- It reads operators, lines, stops, patterns, journeys and calendars. Fares, shapes, transfers, platforms and notes are skipped.
-- Files are expected from a publisher you know: ids are kept in an unseeded map.
+- Calendars can be day bits (`UicOperatingPeriod`), weekdays in a period, single dates with exceptions, or dated journeys. Other day properties, such as holidays or seasons, are ignored.
+- Files from other countries may do things these do not. Reports are welcome.
+- It reads operators, lines, stops, patterns, journeys and calendars. Fares, shapes, transfers, headsigns and notes are skipped.
+- Files are expected from a publisher you know: the id tables are not hardened against made-up collisions.
 - It does not validate against the NeTEx schema.
 
 ## Development

@@ -8,10 +8,18 @@ priv enum Tag {
     Operator
     Line
     ScheduledStopPoint
-    UicOperatingPeriod
+    PassengerStopAssignment
+    StopPlace
+    Quay
+    DayType
     DayTypeAssignment
-    ServiceJourneyPattern
+    OperatingPeriod
+    UicOperatingPeriod
+    OperatingDay
+    JourneyPattern
     ServiceJourney
+    DatedServiceJourney
+    TrainNumber
     // Parts of an entity.
     StopPointInJourneyPattern
     TimetabledPassingTime
@@ -19,10 +27,15 @@ priv enum Tag {
     OperatorRef
     LineRef
     ScheduledStopPointRef
-    OperatingPeriodRef
+    StopPlaceRef
+    QuayRef
     DayTypeRef
-    ServiceJourneyPatternRef
-    StopPointInJourneyPatternRef
+    OperatingPeriodRef
+    OperatingDayRef
+    JourneyPatternRef
+    ServiceJourneyRef
+    TrainNumberRef
+    PointRef
     // Leaves.
     Name
     ShortName
@@ -32,7 +45,14 @@ priv enum Tag {
     Longitude
     Latitude
     FromDate
+    ToDate
+    Date
+    CalendarDate
     ValidDayBits
+    DaysOfWeek
+    IsAvailable
+    ServiceAlteration
+    ForAdvertisement
     ForBoarding
     ForAlighting
     ArrivalTime
@@ -48,47 +68,82 @@ priv fn tag_of(n: [u8]) -> Tag {
         3 if same(n, "Url") => .Url,
         4 if same(n, "Name") => .Name,
         4 if same(n, "Line") => .Line,
+        4 if same(n, "Date") => .Date,
+        4 if same(n, "Quay") => .Quay,
+        6 if same(n, "ToDate") => .ToDate,
         7 if same(n, "LineRef") => .LineRef,
+        7 if same(n, "QuayRef") => .QuayRef,
+        7 if same(n, "DayType") => .DayType,
         8 if same(n, "Operator") => .Operator,
         8 if same(n, "FromDate") => .FromDate,
         8 if same(n, "Latitude") => .Latitude,
         8 if same(n, "TimeZone") => .TimeZone,
         9 if same(n, "ShortName") => .ShortName,
         9 if same(n, "Longitude") => .Longitude,
+        9 if same(n, "StopPlace") => .StopPlace,
         10 if same(n, "PublicCode") => .PublicCode,
         10 if same(n, "DayTypeRef") => .DayTypeRef,
+        10 if same(n, "DaysOfWeek") => .DaysOfWeek,
         11 if same(n, "ArrivalTime") => .ArrivalTime,
         11 if same(n, "ForBoarding") => .ForBoarding,
         11 if same(n, "OperatorRef") => .OperatorRef,
+        11 if same(n, "TrainNumber") => .TrainNumber,
+        11 if same(n, "isAvailable") => .IsAvailable,
         12 if same(n, "ForAlighting") => .ForAlighting,
         12 if same(n, "ValidDayBits") => .ValidDayBits,
+        12 if same(n, "OperatingDay") => .OperatingDay,
+        12 if same(n, "CalendarDate") => .CalendarDate,
+        12 if same(n, "StopPlaceRef") => .StopPlaceRef,
         13 if same(n, "DepartureTime") => .DepartureTime,
         13 if same(n, "TransportMode") => .TransportMode,
         14 if same(n, "ServiceJourney") => .ServiceJourney,
+        14 if same(n, "JourneyPattern") => .JourneyPattern,
+        14 if same(n, "TrainNumberRef") => .TrainNumberRef,
+        15 if same(n, "OperatingPeriod") => .OperatingPeriod,
+        15 if same(n, "OperatingDayRef") => .OperatingDayRef,
         16 if same(n, "ArrivalDayOffset") => .ArrivalDayOffset,
+        16 if same(n, "ForAdvertisement") => .ForAdvertisement,
         17 if same(n, "DayTypeAssignment") => .DayTypeAssignment,
+        17 if same(n, "ServiceJourneyRef") => .ServiceJourneyRef,
+        17 if same(n, "JourneyPatternRef") => .JourneyPatternRef,
+        17 if same(n, "ServiceAlteration") => .ServiceAlteration,
         18 if same(n, "ScheduledStopPoint") => .ScheduledStopPoint,
         18 if same(n, "UicOperatingPeriod") => .UicOperatingPeriod,
         18 if same(n, "OperatingPeriodRef") => .OperatingPeriodRef,
         18 if same(n, "DepartureDayOffset") => .DepartureDayOffset,
-        21 if same(n, "ServiceJourneyPattern") => .ServiceJourneyPattern,
+        19 if same(n, "DatedServiceJourney") => .DatedServiceJourney,
+        21 if same(n, "ServiceJourneyPattern") => .JourneyPattern,
         21 if same(n, "TimetabledPassingTime") => .TimetabledPassingTime,
         21 if same(n, "ScheduledStopPointRef") => .ScheduledStopPointRef,
-        24 if same(n, "ServiceJourneyPatternRef") => .ServiceJourneyPatternRef,
+        23 if same(n, "PassengerStopAssignment") => .PassengerStopAssignment,
+        24 if same(n, "ServiceJourneyPatternRef") => .JourneyPatternRef,
+        24 if same(n, "PointInJourneyPatternRef") => .PointRef,
         25 if same(n, "StopPointInJourneyPattern") => .StopPointInJourneyPattern,
-        28 if same(n, "StopPointInJourneyPatternRef") => .StopPointInJourneyPatternRef,
+        28 if same(n, "StopPointInJourneyPatternRef") => .PointRef,
         _ => .Other,
     }
 }
 
 priv fn same(n: [u8], name: str) -> bool {
-    std.bytes.cmp(n, name) == .Equal
+    std.bytes.eq(n, name)
 }
 
 priv fn is_entity(t: Tag) -> bool {
     match t {
-        .Operator | .Line | .ScheduledStopPoint | .UicOperatingPeriod | .DayTypeAssignment
-            | .ServiceJourneyPattern | .ServiceJourney => true,
+        .Operator | .Line | .ScheduledStopPoint | .PassengerStopAssignment | .StopPlace | .Quay | .DayType
+            | .DayTypeAssignment | .OperatingPeriod | .UicOperatingPeriod | .OperatingDay | .JourneyPattern
+            | .ServiceJourney | .DatedServiceJourney | .TrainNumber => true,
+        _ => false,
+    }
+}
+
+/// Whether the text inside the element is worth keeping.
+priv fn is_leaf(t: Tag) -> bool {
+    match t {
+        .Name | .ShortName | .PublicCode | .TransportMode | .Url | .Longitude | .Latitude | .FromDate | .ToDate
+            | .Date | .CalendarDate | .ValidDayBits | .DaysOfWeek | .IsAvailable | .ServiceAlteration
+            | .ForAdvertisement | .ForBoarding | .ForAlighting | .ArrivalTime | .ArrivalDayOffset
+            | .DepartureTime | .DepartureDayOffset | .TimeZone => true,
         _ => false,
     }
 }

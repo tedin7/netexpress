@@ -1,0 +1,133 @@
+namespace netex
+
+/// Resolves what could only be a number while the files were being read.
+priv fn link(mut r: Reader) fails { Error } {
+    check_ids(r.lines, .Line)?
+    check_ids(r.operators, .Operator)?
+    check_ids(r.stops, .Stop)?
+    check_ids(r.patterns, .Pattern)?
+    check_ids(r.journeys, .Journey)?
+    check_ids(r.periods, .Period)?
+    check_ids(r.operating_days, .OperatingDay)?
+    for i in 0..r.late.len() { link_calls(mut r, r.late[i]) }
+    r.passings = []
+    r.point_ids = []
+    link_day_types(mut r)?
+    link_dates(mut r)
+    link_lines(mut r)?
+    link_stops(mut r)
+    for (journey, number) in r.unnamed {
+        if number.to_u64() < r.advertised.len() {
+            r.out.journeys[journey.to_u64()].name = r.advertised[number.to_u64()].clone()
+        }
+    }
+}
+
+/// Puts the passing times of a journey in the order of its pattern.
+priv fn link_calls(mut r: Reader, late: Late) {
+    let j = late.journey.to_u64()
+    let pattern = r.out.patterns[r.out.journeys[j].pattern.to_u64()]
+    let at = r.out.calls.len()
+    r.out.journeys[j].first_call = at
+    for _ in 0..pattern.count { r.out.calls.push(Call { arrival: NO_TIME, departure: NO_TIME }) }
+    for k in 0..late.count {
+        let passing = r.passings[late.first + k]
+        if place_of(r.point_ids[pattern.first..pattern.first + pattern.count], k, passing.point) is .Some(place) {
+            r.out.calls[at + place] = passing.call
+        } else {
+            r.out.journeys[j].stray_times += 1
+        }
+    }
+}
+
+/// Where `point` is in its pattern, from `guess` on and then from the start: some publishers give
+/// both visits to one stop the same id. `guess` is right when the file keeps the order.
+priv fn place_of(points: [u64], guess: u64, point: u64) -> Option<u64> {
+    let from = std.num.min(guess, points.len())
+    for i in from..points.len() {
+        if points[i] == point { return .Some(i) }
+    }
+    for i in 0..from {
+        if points[i] == point { return .Some(i) }
+    }
+    .None
+}
+
+/// Groups the rules of each day type, and refuses a day type nobody describes.
+priv fn link_day_types(mut r: Reader) fails { Error } {
+    let all = count(r.day_types)
+    let starts: Vec<u64> = Vec.filled(all + 1, 0u64)
+    for a in r.assignments { starts[a.day_type.to_u64() + 1] += 1 }
+    for d in 0..all {
+        if starts[d + 1] == 0 && !r.day_types.defined[d] {
+            fail .Unknown { kind: .DayType, id: id_text(r.day_types, d.to_u32()) }
+        }
+        starts[d + 1] += starts[d]
+    }
+    let next = starts.clone()
+    let rules: Vec<Rule> = Vec.filled(r.assignments.len(), Rule { first: 0, count: 0, bits: NO_BITS, week: 0, available: true })
+    for a in r.assignments {
+        let d = a.day_type.to_u64()
+        rules[next[d]] = rule_of(r, a)
+        next[d] += 1
+    }
+    r.out.rule_starts = starts
+    r.out.rules = rules
+}
+
+priv fn rule_of(r: Reader, a: Assignment) -> Rule {
+    match a.target {
+        .Date { day } => Rule { first: day, count: 1, bits: NO_BITS, week: EVERY_DAY, available: a.available },
+        .OperatingDay { day } => {
+            Rule { first: r.operating_dates[day.to_u64()], count: 1, bits: NO_BITS, week: EVERY_DAY, available: a.available }
+        },
+        .Period { period } => {
+            let rule = r.period_rules[period.to_u64()]
+            rule.available = a.available
+            rule.week = if a.day_type.to_u64() < r.weeks.len() { r.weeks[a.day_type.to_u64()] } else { EVERY_DAY }
+            rule
+        },
+    }
+}
+
+/// Groups the single dates by journey.
+priv fn link_dates(mut r: Reader) {
+    for d in r.dated { r.out.journeys[d.journey.to_u64()].dates += 1 }
+    let next: u64 = 0
+    for journey in mut r.out.journeys {
+        journey.first_date = next
+        next += journey.dates.to_u64()
+        journey.dates = 0
+    }
+    let dates: Vec<i32> = Vec.filled(next, 0i32)
+    for d in r.dated {
+        let j = d.journey.to_u64()
+        dates[r.out.journeys[j].first_date + r.out.journeys[j].dates.to_u64()] = r.operating_dates[d.day.to_u64()]
+        r.out.journeys[j].dates += 1
+    }
+    r.out.dates = dates
+}
+
+/// Gives every journey its line and every line its operator, wherever the file wrote them.
+priv fn link_lines(mut r: Reader) fails { Error } {
+    for j in 0..r.out.journeys.len() {
+        if r.out.journeys[j].line == NONE {
+            r.out.journeys[j].line = r.out.patterns[r.out.journeys[j].pattern.to_u64()].line
+        }
+        if r.out.journeys[j].line == NONE { fail .Unknown { kind: .Line, id: "" } }
+    }
+    for i in 0..r.line_operators.len() {
+        r.out.lines[i].operator = first_of(r.out.lines[i].operator, r.line_operators[i])
+    }
+}
+
+/// Gives the stops without a position the one of the place they are assigned to.
+priv fn link_stops(mut r: Reader) {
+    for (stop, place) in r.assigned {
+        let s = stop.to_u64()
+        let p = place.to_u64()
+        if !r.out.stops[s].lat.is_empty() || p >= r.positions.len() { continue }
+        r.out.stops[s].lat = r.positions[p].lat.clone()
+        r.out.stops[s].lon = r.positions[p].lon.clone()
+    }
+}
