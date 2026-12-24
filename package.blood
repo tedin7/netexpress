@@ -1,0 +1,9 @@
+/// `netex`: reads NeTEx timetables (European Passenger Information Profile) a chunk at a time and
+/// writes them as GTFS. Pure Blood: no capabilities and no FFI.
+Package {
+    name: "netex"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    deps: [Dep { name: "xml", source: .Blood }]
+}

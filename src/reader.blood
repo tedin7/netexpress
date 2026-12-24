@@ -1,0 +1,284 @@
+/// Reads NeTEx timetables of the European Passenger Information Profile and writes them as GTFS.
+///
+/// Push the XML into a [[Reader]] a chunk at a time, call [[Reader.finish]], and use the
+/// [[Timetable]] or hand it to [[gtfs]].
+namespace netex
+
+/// What an `Error` refers to.
+@derive(Copy, Eq, Show)
+pub enum Kind { Operator, Line, Stop, Pattern, Period, DayType, Journey }
+
+/// Why a file was refused.
+@derive(Eq, Show)
+pub enum Error {
+    /// The XML itself is broken.
+    Xml { error: xml.Error }
+    /// The document stops before its first element closes, or has none.
+    Truncated
+    /// An element is closed that was never opened.
+    Unbalanced
+    /// Two elements of one kind share an `id`, or it is missing (`id` is empty).
+    BadId { kind: Kind, id: str }
+    /// Something names an element that is not in the file.
+    Unknown { kind: Kind, id: str }
+    /// A date, a time, a number or a day list that cannot be read, inside `id`.
+    BadValue { id: str, value: str }
+    /// A calendar without a `UicOperatingPeriod`: this profile always has one.
+    Unsupported { id: str }
+}
+
+/// Ids of one kind in order of first mention, so a reference may come before its element.
+priv struct Ids {
+    index: Map<str, u32> = Map.new()
+    names: Vec<str> = []
+    defined: Vec<bool> = []
+}
+
+priv fn intern(mut ids: Ids, id: str) -> u32 {
+    if ids.index.lookup(id) is .Some(at) { return at }
+    let at = ids.names.len().to_u32()
+    ids.index.insert(id.clone(), at)
+    ids.names.push(id.clone())
+    ids.defined.push(false)
+    at
+}
+
+priv fn define(mut ids: Ids, kind: Kind, id: str) -> u32 fails { Error } {
+    let at = intern(mut ids, id)
+    if id.is_empty() || ids.defined[at.to_u64()] { fail .BadId { kind, id: id.clone() } }
+    ids.defined[at.to_u64()] = true
+    at
+}
+
+priv fn Ids.check(ids: Ids, kind: Kind) fails { Error } {
+    for i in 0..ids.defined.len() {
+        if !ids.defined[i] { fail .Unknown { kind, id: ids.names[i].clone() } }
+    }
+}
+
+/// The leaves and references of the element being read. The first value wins: nested elements
+/// repeat `Name`.
+priv struct Fields {
+    id: str = ""
+    name: Option<str> = .None
+    short_name: Option<str> = .None
+    public_code: Option<str> = .None
+    mode: Option<str> = .None
+    url: Option<str> = .None
+    lat: Option<str> = .None
+    lon: Option<str> = .None
+    from: Option<str> = .None
+    bits: Option<str> = .None
+    operator: Option<str> = .None
+    line: Option<str> = .None
+    period: Option<str> = .None
+    pattern: Option<str> = .None
+    day_type: Option<str> = .None
+}
+
+/// The point or passing time being read inside a pattern or a journey.
+priv struct Part {
+    id: str = ""
+    order: str = ""
+    stop: str = ""
+    board: bool = true
+    alight: bool = true
+    arrival: str = ""
+    arrival_day: str = ""
+    departure: str = ""
+    departure_day: str = ""
+}
+
+/// A passing time before it is matched with the points of its pattern.
+@derive(Copy)
+priv struct Passing { point: u32, call: Call }
+
+/// Reads one file. Memory follows the timetable, not the size of the XML.
+pub struct Reader {
+    priv scan: xml.Scanner
+    priv text: std.bytes.Bytes
+    priv depth: u64
+    priv closed: bool
+    priv entity: Tag
+    priv entity_depth: u64
+    priv part: Tag
+    priv fields: Fields
+    priv now: Part
+    priv out: Timetable
+    priv operators: Ids
+    priv lines: Ids
+    priv stops: Ids
+    priv patterns: Ids
+    priv points: Ids
+    priv periods: Ids
+    priv day_types: Ids
+    priv journeys: Ids
+    /// Per point of `out.points`, its id in `points`.
+    priv point_ids: Vec<u32>
+    priv passings: Vec<Passing>
+    /// Per journey, where its passings start.
+    priv passing_starts: Vec<u64>
+    priv assignments: Vec<(u32, u32)>
+}
+
+pub fn Reader.new() -> Reader {
+    Reader {
+        scan: xml.Scanner.new(), text: std.bytes.Bytes.new(), depth: 0, closed: false,
+        entity: .Other, entity_depth: 0, part: .Other, fields: Fields {}, now: Part {}, out: Timetable {},
+        operators: Ids {}, lines: Ids {}, stops: Ids {}, patterns: Ids {}, points: Ids {},
+        periods: Ids {}, day_types: Ids {}, journeys: Ids {},
+        point_ids: [], passings: [], passing_starts: [], assignments: [],
+    }
+}
+
+/// Reads the next piece of the XML, cut anywhere.
+pub fn Reader.push(mut r: Reader, chunk: [u8]) fails { Error } {
+    r.scan.push(chunk)
+    r.drain()?
+}
+
+/// Ends the file, checks every reference and gives the timetable.
+pub fn Reader.finish(move r: Reader) -> Timetable fails { Error } {
+    r.scan.finish()
+    r.drain()?
+    if !r.closed { fail .Truncated }
+    r.lines.check(.Line)?
+    r.stops.check(.Stop)?
+    r.patterns.check(.Pattern)?
+    r.periods.check(.Period)?
+    r.operators.check(.Operator)?
+    link_calendars(mut r)?
+    link_calls(mut r)
+    let Reader { out, .. } = move r
+    out
+}
+
+priv fn Reader.drain(mut r: Reader) fails { Error } {
+    loop {
+        let step = try { r.scan.next()? } catch { error => fail .Xml { error } }
+        match step {
+            .Token { token } => r.take(token)?,
+            .NeedMore | .Eof => break,
+        }
+    }
+}
+
+priv fn Reader.take(mut r: Reader, t: xml.Token) fails { Error } {
+    match t.kind {
+        .StartTag => {
+            r.open(t)?
+            r.depth += 1
+        },
+        .EmptyTag => {
+            r.open(t)?
+            r.close(tag_of(t.local(r.scan.buffer())), r.depth)?
+            if r.depth == 0 { r.closed = true }
+        },
+        .EndTag => {
+            if r.depth == 0 { fail .Unbalanced }
+            r.depth -= 1
+            r.close(tag_of(t.local(r.scan.buffer())), r.depth)?
+            if r.depth == 0 { r.closed = true }
+        },
+        .Text => xml.decode_into(t.content(r.scan.buffer()), mut r.text),
+        .Cdata => r.text.push_bytes(t.content(r.scan.buffer())),
+        .Comment | .Pi | .Declaration => {},
+    }
+}
+
+priv fn attribute(t: xml.Token, buf: [u8], name: str) -> str {
+    if t.attr(buf, name) is .Some(a) { a.value(buf) } else { "" }
+}
+
+priv fn Reader.open(mut r: Reader, t: xml.Token) fails { Error } {
+    r.text.clear()
+    let tag = tag_of(t.local(r.scan.buffer()))
+    if tag == .Other { return }
+    if r.entity == .Other {
+        if is_entity(tag) {
+            r.entity = tag
+            r.entity_depth = r.depth
+            r.part = .Other
+            r.fields = Fields { id: attribute(t, r.scan.buffer(), "id") }
+            if tag == .ServiceJourney { open_journey(mut r)? }
+            if tag == .ServiceJourneyPattern { open_pattern(mut r)? }
+        }
+        return
+    }
+    match tag {
+        .StopPointInJourneyPattern if r.entity == .ServiceJourneyPattern => {
+            r.part = tag
+            r.now = Part { id: attribute(t, r.scan.buffer(), "id"), order: attribute(t, r.scan.buffer(), "order") }
+        },
+        .TimetabledPassingTime if r.entity == .ServiceJourney => {
+            r.part = tag
+            r.now = Part {}
+        },
+        .ScheduledStopPointRef if r.part == .StopPointInJourneyPattern => {
+            r.now.stop = attribute(t, r.scan.buffer(), "ref")
+        },
+        .StopPointInJourneyPatternRef if r.part == .TimetabledPassingTime => {
+            r.now.id = attribute(t, r.scan.buffer(), "ref")
+        },
+        .DayTypeRef => {
+            let id = attribute(t, r.scan.buffer(), "ref")
+            if r.entity == .ServiceJourney { add_day_type(mut r, id) } else { r.fields.day_type = .Some(id) }
+        },
+        .OperatorRef => r.fields.operator = .Some(attribute(t, r.scan.buffer(), "ref")),
+        .LineRef => r.fields.line = .Some(attribute(t, r.scan.buffer(), "ref")),
+        .OperatingPeriodRef => r.fields.period = .Some(attribute(t, r.scan.buffer(), "ref")),
+        .ServiceJourneyPatternRef => r.fields.pattern = .Some(attribute(t, r.scan.buffer(), "ref")),
+        _ => {},
+    }
+}
+
+/// The text since the last tag, without the spaces around it.
+priv fn Reader.leaf(r: Reader) -> str {
+    std.text.from_utf8_lossy(r.text.view_of()).trim()
+}
+
+priv fn Reader.close(mut r: Reader, tag: Tag, depth: u64) fails { Error } {
+    if r.entity == .Other {
+        if tag == .TimeZone && r.out.timezone.is_empty() { r.out.timezone = r.leaf() }
+    } else if depth == r.entity_depth {
+        end_entity(mut r)?
+        r.entity = .Other
+    } else if r.part != .Other {
+        if tag == r.part {
+            end_part(mut r)?
+            r.part = .Other
+        } else {
+            r.part_leaf(tag)
+        }
+    } else {
+        r.field_leaf(tag)
+    }
+    r.text.clear()
+}
+
+priv fn Reader.part_leaf(mut r: Reader, tag: Tag) {
+    match tag {
+        .ForBoarding => r.now.board = r.leaf() != "false",
+        .ForAlighting => r.now.alight = r.leaf() != "false",
+        .ArrivalTime => r.now.arrival = r.leaf(),
+        .ArrivalDayOffset => r.now.arrival_day = r.leaf(),
+        .DepartureTime => r.now.departure = r.leaf(),
+        .DepartureDayOffset => r.now.departure_day = r.leaf(),
+        _ => {},
+    }
+}
+
+priv fn Reader.field_leaf(mut r: Reader, tag: Tag) {
+    match tag {
+        .Name if r.fields.name is .None => r.fields.name = .Some(r.leaf()),
+        .ShortName if r.fields.short_name is .None => r.fields.short_name = .Some(r.leaf()),
+        .PublicCode if r.fields.public_code is .None => r.fields.public_code = .Some(r.leaf()),
+        .TransportMode if r.fields.mode is .None => r.fields.mode = .Some(r.leaf()),
+        .Url if r.fields.url is .None => r.fields.url = .Some(r.leaf()),
+        .Latitude if r.fields.lat is .None => r.fields.lat = .Some(r.leaf()),
+        .Longitude if r.fields.lon is .None => r.fields.lon = .Some(r.leaf()),
+        .FromDate if r.fields.from is .None => r.fields.from = .Some(r.leaf()),
+        .ValidDayBits if r.fields.bits is .None => r.fields.bits = .Some(r.leaf()),
+        _ => {},
+    }
+}

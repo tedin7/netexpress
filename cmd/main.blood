@@ -1,0 +1,121 @@
+namespace netex2gtfs
+
+priv const USAGE: str = "usage: netex2gtfs [--mode MODE]... [--timezone ZONE] [--url URL] FILE.xml[.gz] OUT_DIR"
+
+/// Bytes handed to the reader at a time.
+priv const CHUNK: u64 = 65_536
+
+priv struct Args {
+    options: netex.GtfsOptions
+    paths: Vec<str>
+}
+
+priv fn parse_args(args: [str]) -> Option<Args> {
+    let options = netex.GtfsOptions {}
+    let paths: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if !a.starts_with("--") {
+            paths.push(a)
+            continue
+        }
+        if i >= args.len() { return .None }
+        let value = args[i].clone()
+        i += 1
+        if a == "--mode" {
+            options.modes.push(value)
+        } else if a == "--timezone" {
+            options.timezone = value
+        } else if a == "--url" {
+            options.url = value
+        } else {
+            return .None
+        }
+    }
+    if paths.len() != 2 { return .None }
+    .Some(Args { options, paths })
+}
+
+/// What went wrong, ready to print.
+priv struct Problem { text: str }
+
+/// Reads an XML file, gzipped or not. Only the packed bytes are held whole.
+priv fn read(path: str) -> netex.Timetable needs { std.sys.Fs } fails { Problem } {
+    let data = try { std.sys.Fs.read(path)? } catch { e => fail Problem { text: "$path: $e" } }
+    let reader = netex.Reader.new()
+    if data.len() > 2 && data[0] == 0x1f && data[1] == 0x8b {
+        unzip(data, mut reader)?
+    } else {
+        let at: u64 = 0
+        while at < data.len() {
+            let end = std.num.min(at + CHUNK, data.len())
+            push(mut reader, data[at..end])?
+            at = end
+        }
+    }
+    try { netex.Reader.finish(move reader)? } catch { e => fail Problem { text: "NeTEx: $e" } }
+}
+
+priv fn push(mut reader: netex.Reader, chunk: [u8]) fails { Problem } {
+    try { reader.push(chunk)? } catch { e => fail Problem { text: "NeTEx: $e" } }
+}
+
+/// Unpacks a piece, hands it over, and only then unpacks the next one.
+priv fn unzip(data: [u8], mut reader: netex.Reader) fails { Problem } {
+    let decoder = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let plain: Vec<u8> = []
+    let at: u64 = 0
+    loop {
+        let end = std.num.min(at + CHUNK, data.len())
+        let (used, made) = try { decoder.push_bounded(data[at..end], CHUNK, mut plain)? } catch {
+            e => fail Problem { text: "gzip: $e" }
+        }
+        at += used
+        push(mut reader, plain)?
+        plain.clear()
+        if used == 0 && made == 0 { break }
+    }
+    loop {
+        let made = try { decoder.finish_bounded(CHUNK, mut plain)? } catch { e => fail Problem { text: "gzip: $e" } }
+        push(mut reader, plain)?
+        plain.clear()
+        if made == 0 { break }
+    }
+}
+
+priv fn save(feed: netex.Gtfs, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    for f in feed.files { std.sys.Fs.write(std.path.join(dir, f.name), f.text.view_of().to_vec())? }
+}
+
+priv fn convert(args: Args) needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    let timetable = read(args.paths[0])?
+    let feed = try { netex.gtfs(timetable, args.options)? } catch { e => fail Problem { text: "GTFS: $e" } }
+    try { save(feed, args.paths[1])? } catch { e => fail Problem { text: "${args.paths[1]}: $e" } }
+    for s in feed.skipped { say("left out ${timetable.journeys[s.journey].id}: ${s.reason}") }
+    say("${feed.trips} trips, ${feed.skipped.len()} left out")
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(line)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let .Some(args) = parse_args(std.os.args()) else {
+            say(USAGE)
+            return 2
+        }
+        try {
+            convert(args)?
+            0
+        } catch {
+            Problem { text } => {
+                say("netex2gtfs: $text")
+                1
+            },
+        }
+    }
+}

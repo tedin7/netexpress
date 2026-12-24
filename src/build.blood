@@ -1,0 +1,189 @@
+namespace netex
+
+/// Places `item` at `at`, with blanks for elements named before they are read.
+priv fn place<T>(mut list: Vec<T>, at: u32, move item: T, blank: () -> T) {
+    while list.len() <= at.to_u64() { list.push(blank()) }
+    list[at.to_u64()] = item
+}
+
+priv fn end_entity(mut r: Reader) fails { Error } {
+    let entity = r.entity
+    let f = std.mem.replace(mut r.fields, Fields {})
+    match entity {
+        .Operator => {
+            let at = define(mut r.operators, .Operator, f.id)?
+            place(mut r.out.operators, at, Operator { id: f.id.clone(), name: f.name ?? "", url: f.url ?? "" }) { Operator {} }
+        },
+        .Line => {
+            let at = define(mut r.lines, .Line, f.id)?
+            let operator = if f.operator is .Some(id) { intern(mut r.operators, id) } else { NONE }
+            place(mut r.out.lines, at, Line {
+                id: f.id.clone(), name: f.name ?? "", short_name: f.short_name ?? "",
+                public_code: f.public_code ?? "", mode: f.mode ?? "", operator,
+            }) { Line {} }
+        },
+        .ScheduledStopPoint => {
+            let at = define(mut r.stops, .Stop, f.id)?
+            place(mut r.out.stops, at, Stop {
+                id: f.id.clone(), name: f.name ?? "", public_code: f.public_code ?? "",
+                lat: f.lat ?? "", lon: f.lon ?? "",
+            }) { Stop {} }
+        },
+        .UicOperatingPeriod => end_period(mut r, f)?,
+        .DayTypeAssignment => {
+            let .Some(period) = f.period else { fail .Unsupported { id: f.id.clone() } }
+            let .Some(day_type) = f.day_type else { fail .Unsupported { id: f.id.clone() } }
+            r.assignments.push((intern(mut r.day_types, day_type), intern(mut r.periods, period)))
+        },
+        .ServiceJourneyPattern => end_pattern(mut r, f)?,
+        .ServiceJourney => end_journey(mut r, f)?,
+        _ => {},
+    }
+}
+
+priv fn end_period(mut r: Reader, f: Fields) fails { Error } {
+    let at = define(mut r.periods, .Period, f.id)?
+    let from = f.from ?? ""
+    let .Some(first) = parse_day(from) else { fail .BadValue { id: f.id.clone(), value: from.clone() } }
+    let bits = f.bits ?? ""
+    for b in std.bytes.of_str(bits) {
+        if b != '0' && b != '1' { fail .BadValue { id: f.id.clone(), value: bits.clone() } }
+    }
+    place(mut r.out.periods, at, Days { first, bits: std.bytes.of_str(bits) }) { Days {} }
+}
+
+priv fn open_pattern(mut r: Reader) fails { Error } {
+    let id = r.fields.id.clone()
+    let at = define(mut r.patterns, .Pattern, id)?
+    place(mut r.out.patterns, at, Pattern { id, first: r.out.points.len() }) { Pattern {} }
+}
+
+priv fn end_pattern(mut r: Reader, f: Fields) fails { Error } {
+    let at = intern(mut r.patterns, f.id).to_u64()
+    let .Some(line) = f.line else { fail .Unknown { kind: .Line, id: "" } }
+    r.out.patterns[at].line = intern(mut r.lines, line)
+    let first = r.out.patterns[at].first
+    let count = r.out.points.len() - first
+    r.out.patterns[at].count = count
+    // Files list the points in order, almost always: an insertion sort only looks once.
+    for i in first + 1..first + count {
+        let j = i
+        while j > first && r.out.points[j].order < r.out.points[j - 1].order {
+            r.out.points.swap(j, j - 1)
+            r.point_ids.swap(j, j - 1)
+            j -= 1
+        }
+    }
+}
+
+priv fn open_journey(mut r: Reader) fails { Error } {
+    let id = r.fields.id.clone()
+    let _ = define(mut r.journeys, .Journey, id)?
+    r.out.journeys.push(Journey { id, first_day_type: r.out.day_types.len() })
+    r.passing_starts.push(r.passings.len())
+}
+
+priv fn add_day_type(mut r: Reader, id: str) {
+    r.out.day_types.push(intern(mut r.day_types, id))
+}
+
+priv fn end_journey(mut r: Reader, f: Fields) fails { Error } {
+    let at = r.out.journeys.len() - 1
+    let .Some(pattern) = f.pattern else { fail .Unknown { kind: .Pattern, id: "" } }
+    let pattern_at = intern(mut r.patterns, pattern)
+    let first = r.out.journeys[at].first_day_type
+    r.out.journeys[at].pattern = pattern_at
+    r.out.journeys[at].name = (f.name ?? "").clone()
+    r.out.journeys[at].mode = (f.mode ?? "").clone()
+    r.out.journeys[at].day_types = r.out.day_types.len() - first
+}
+
+priv fn end_part(mut r: Reader) fails { Error } {
+    let p = std.mem.replace(mut r.now, Part {})
+    if r.part == .StopPointInJourneyPattern {
+        let .Some(order) = whole(p.order) else { fail .BadValue { id: p.id.clone(), value: p.order.clone() } }
+        if p.stop.is_empty() { fail .Unknown { kind: .Stop, id: "" } }
+        r.out.points.push(Point { stop: intern(mut r.stops, p.stop), order, board: p.board, alight: p.alight })
+        r.point_ids.push(intern(mut r.points, p.id))
+    } else {
+        let arrival = moment(p.id, p.arrival, p.arrival_day)?
+        let departure = moment(p.id, p.departure, p.departure_day)?
+        r.passings.push(Passing { point: intern(mut r.points, p.id), call: Call { arrival, departure } })
+    }
+}
+
+priv fn whole(s: str) -> Option<u32> {
+    let n = std.num.parse_u64(s) catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None,
+    }
+    if n > 0xFFFF_FFFE { return .None }
+    .Some(n.to_u32())
+}
+
+priv fn moment(id: str, time: str, day: str) -> i64 fails { Error } {
+    if time.is_empty() { return NO_TIME }
+    let .Some(seconds) = parse_time(time) else { fail .BadValue { id: id.clone(), value: time.clone() } }
+    if day.is_empty() { return seconds }
+    let .Some(offset) = whole(day) else { fail .BadValue { id: id.clone(), value: day.clone() } }
+    if offset > 30 { fail .BadValue { id: id.clone(), value: day.clone() } }
+    seconds + offset.to_i64() * DAY
+}
+
+priv const DAY: i64 = 86_400
+
+/// Groups the periods of each day type, and refuses a journey whose day type has none.
+priv fn link_calendars(mut r: Reader) fails { Error } {
+    let count = r.day_types.names.len()
+    let starts: Vec<u64> = Vec.filled(count + 1, 0u64)
+    for i in 0..r.assignments.len() {
+        let (day_type, _) = r.assignments[i]
+        starts[day_type.to_u64() + 1] += 1
+    }
+    for i in 0..count { starts[i + 1] += starts[i] }
+    let next = starts.clone()
+    let periods: Vec<u32> = Vec.filled(r.assignments.len(), 0u32)
+    for i in 0..r.assignments.len() {
+        let (day_type, period) = r.assignments[i]
+        periods[next[day_type.to_u64()]] = period
+        next[day_type.to_u64()] += 1
+    }
+    for i in 0..r.out.day_types.len() {
+        let d = r.out.day_types[i].to_u64()
+        if starts[d] == starts[d + 1] { fail .Unknown { kind: .DayType, id: r.day_types.names[d].clone() } }
+    }
+    r.out.day_starts = starts
+    r.out.day_periods = periods
+}
+
+/// Puts the passing times of every journey in the order of its pattern.
+priv fn link_calls(mut r: Reader) {
+    r.passing_starts.push(r.passings.len())
+    for j in 0..r.out.journeys.len() {
+        let pattern = r.out.journeys[j].pattern.to_u64()
+        let first = r.out.patterns[pattern].first
+        let count = r.out.patterns[pattern].count
+        let from = r.passing_starts[j]
+        let to = r.passing_starts[j + 1]
+        let at = r.out.calls.len()
+        r.out.journeys[j].first_call = at
+        for _ in 0..count { r.out.calls.push(Call { arrival: NO_TIME, departure: NO_TIME }) }
+        for k in from..to {
+            let passing = r.passings[k]
+            if point_place(r, first, count, k - from, passing.point) is .Some(place) {
+                r.out.calls[at + place] = passing.call
+            } else {
+                r.out.journeys[j].stray_times += 1
+            }
+        }
+    }
+}
+
+/// Where `point` is in its pattern. `guess` is right when the file keeps the order.
+priv fn point_place(r: Reader, first: u64, count: u64, guess: u64, point: u32) -> Option<u64> {
+    if guess < count && r.point_ids[first + guess] == point { return .Some(guess) }
+    for i in 0..count {
+        if r.point_ids[first + i] == point { return .Some(i) }
+    }
+    .None
+}

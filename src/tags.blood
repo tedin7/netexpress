@@ -1,0 +1,94 @@
+namespace netex
+
+/// The elements the reader looks at. Everything else is `Other`.
+@derive(Copy, Eq)
+priv enum Tag {
+    Other
+    // Entities.
+    Operator
+    Line
+    ScheduledStopPoint
+    UicOperatingPeriod
+    DayTypeAssignment
+    ServiceJourneyPattern
+    ServiceJourney
+    // Parts of an entity.
+    StopPointInJourneyPattern
+    TimetabledPassingTime
+    // References.
+    OperatorRef
+    LineRef
+    ScheduledStopPointRef
+    OperatingPeriodRef
+    DayTypeRef
+    ServiceJourneyPatternRef
+    StopPointInJourneyPatternRef
+    // Leaves.
+    Name
+    ShortName
+    PublicCode
+    TransportMode
+    Url
+    Longitude
+    Latitude
+    FromDate
+    ValidDayBits
+    ForBoarding
+    ForAlighting
+    ArrivalTime
+    ArrivalDayOffset
+    DepartureTime
+    DepartureDayOffset
+    TimeZone
+}
+
+/// The tag of a local name. Lengths first: most names in a file stop there.
+priv fn tag_of(n: [u8]) -> Tag {
+    match n.len() {
+        3 if same(n, "Url") => .Url,
+        4 if same(n, "Name") => .Name,
+        4 if same(n, "Line") => .Line,
+        7 if same(n, "LineRef") => .LineRef,
+        8 if same(n, "Operator") => .Operator,
+        8 if same(n, "FromDate") => .FromDate,
+        8 if same(n, "Latitude") => .Latitude,
+        8 if same(n, "TimeZone") => .TimeZone,
+        9 if same(n, "ShortName") => .ShortName,
+        9 if same(n, "Longitude") => .Longitude,
+        10 if same(n, "PublicCode") => .PublicCode,
+        10 if same(n, "DayTypeRef") => .DayTypeRef,
+        11 if same(n, "ArrivalTime") => .ArrivalTime,
+        11 if same(n, "ForBoarding") => .ForBoarding,
+        11 if same(n, "OperatorRef") => .OperatorRef,
+        12 if same(n, "ForAlighting") => .ForAlighting,
+        12 if same(n, "ValidDayBits") => .ValidDayBits,
+        13 if same(n, "DepartureTime") => .DepartureTime,
+        13 if same(n, "TransportMode") => .TransportMode,
+        14 if same(n, "ServiceJourney") => .ServiceJourney,
+        16 if same(n, "ArrivalDayOffset") => .ArrivalDayOffset,
+        17 if same(n, "DayTypeAssignment") => .DayTypeAssignment,
+        18 if same(n, "ScheduledStopPoint") => .ScheduledStopPoint,
+        18 if same(n, "UicOperatingPeriod") => .UicOperatingPeriod,
+        18 if same(n, "OperatingPeriodRef") => .OperatingPeriodRef,
+        18 if same(n, "DepartureDayOffset") => .DepartureDayOffset,
+        21 if same(n, "ServiceJourneyPattern") => .ServiceJourneyPattern,
+        21 if same(n, "TimetabledPassingTime") => .TimetabledPassingTime,
+        21 if same(n, "ScheduledStopPointRef") => .ScheduledStopPointRef,
+        24 if same(n, "ServiceJourneyPatternRef") => .ServiceJourneyPatternRef,
+        25 if same(n, "StopPointInJourneyPattern") => .StopPointInJourneyPattern,
+        28 if same(n, "StopPointInJourneyPatternRef") => .StopPointInJourneyPatternRef,
+        _ => .Other,
+    }
+}
+
+priv fn same(n: [u8], name: str) -> bool {
+    std.bytes.cmp(n, name) == .Equal
+}
+
+priv fn is_entity(t: Tag) -> bool {
+    match t {
+        .Operator | .Line | .ScheduledStopPoint | .UicOperatingPeriod | .DayTypeAssignment
+            | .ServiceJourneyPattern | .ServiceJourney => true,
+        _ => false,
+    }
+}

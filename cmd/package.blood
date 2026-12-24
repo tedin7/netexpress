@@ -1,0 +1,9 @@
+/// `netex2gtfs`: the command line of `netex`.
+Package {
+    name: "netex2gtfs"
+    version: "0.1.0"
+    src: "."
+    entry: "netex2gtfs.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "netex", source: .Path { path: ".." } }]
+}

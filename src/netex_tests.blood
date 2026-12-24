@@ -1,0 +1,164 @@
+namespace netex
+
+/// A night train over midnight, a coach, a train that never runs and two that share their days.
+/// Journeys come before the patterns, and the patterns before stops and calendars.
+priv const SAMPLE: str = """
+<?xml version="1.0"?>
+<!-- <Line id="no"/> -->
+<PublicationDelivery xmlns="http://www.netex.org.uk/netex" xmlns:gml="g">
+<FrameDefaults><DefaultLocale><TimeZone>Europe/Rome</TimeZone></DefaultLocale></FrameDefaults>
+<vehicleJourneys>
+<ServiceJourney id="j:night"><Name>799</Name><DepartureTime>01:02:03</DepartureTime>
+  <dayTypes><DayTypeRef ref="d:week"/></dayTypes><ServiceJourneyPatternRef ref="p:night"/>
+  <passingTimes>
+    <TimetabledPassingTime><StopPointInJourneyPatternRef ref="p:3"/><ArrivalTime>02:00:00</ArrivalTime><ArrivalDayOffset>1</ArrivalDayOffset></TimetabledPassingTime>
+    <TimetabledPassingTime><StopPointInJourneyPatternRef ref="p:1"/><DepartureTime>23:30:00</DepartureTime></TimetabledPassingTime>
+    <TimetabledPassingTime><StopPointInJourneyPatternRef ref="p:2"/><ArrivalTime>23:58:00</ArrivalTime><DepartureTime>00:02:00</DepartureTime></TimetabledPassingTime>
+  </passingTimes></ServiceJourney>
+<ServiceJourney id="j:coach"><Name>B1</Name><TransportMode>bus</TransportMode>
+  <dayTypes><DayTypeRef ref="d:week"/></dayTypes><ServiceJourneyPatternRef ref="p:coach"/>
+  <passingTimes>
+    <TimetabledPassingTime><StopPointInJourneyPatternRef ref="c:1"/><DepartureTime>10:00:00</DepartureTime></TimetabledPassingTime>
+    <TimetabledPassingTime><StopPointInJourneyPatternRef ref="c:2"/><ArrivalTime>11:00:00</ArrivalTime></TimetabledPassingTime>
+  </passingTimes></ServiceJourney>
+<ServiceJourney id="j:never"><Name>300</Name>
+  <dayTypes><DayTypeRef ref="d:never"/></dayTypes><ServiceJourneyPatternRef ref="p:coach"/>
+  <passingTimes/></ServiceJourney>
+</vehicleJourneys>
+<ServiceJourneyPattern id="p:night"><Name>x</Name><RouteView><LineRef ref="l:ic"></LineRef></RouteView><pointsInSequence>
+  <StopPointInJourneyPattern id="p:1" order="1"><ScheduledStopPointRef ref="s:rome"/><ForAlighting>false</ForAlighting></StopPointInJourneyPattern>
+  <StopPointInJourneyPattern id="p:3" order="10"><ScheduledStopPointRef ref="s:lugano"/><ForBoarding>false</ForBoarding></StopPointInJourneyPattern>
+  <StopPointInJourneyPattern id="p:2" order="2"><ScheduledStopPointRef ref="s:airport"/></StopPointInJourneyPattern>
+</pointsInSequence></ServiceJourneyPattern>
+<ServiceJourneyPattern id="p:coach"><RouteView><LineRef ref="l:bus"/></RouteView><pointsInSequence>
+  <StopPointInJourneyPattern id="c:1" order="1"><ScheduledStopPointRef ref="s:rome"/></StopPointInJourneyPattern>
+  <StopPointInJourneyPattern id="c:2" order="2"><ScheduledStopPointRef ref="s:airport"/></StopPointInJourneyPattern>
+</pointsInSequence></ServiceJourneyPattern>
+<Operator id="o:1"><Name>Ferrovie, "FS"</Name><ContactDetails><Url>https://example.com</Url></ContactDetails></Operator>
+<Line id="l:ic"><Name>Intercity Notte</Name><ShortName>ICN</ShortName><TransportMode>rail</TransportMode><OperatorRef ref="o:1"/></Line>
+<Line id="l:bus"><Name>Autobus</Name><TransportMode>bus</TransportMode><OperatorRef ref="o:1"/></Line>
+<ScheduledStopPoint id="s:rome"><Name>ROMA TERMINI</Name><Location><Longitude>12.5</Longitude><Latitude>41.90</Latitude></Location><PublicCode>8409</PublicCode></ScheduledStopPoint>
+<ScheduledStopPoint id="s:airport"><Name><![CDATA[FIUMICINO & CO]]></Name><Location><Longitude>12.2</Longitude><Latitude>41.7</Latitude></Location></ScheduledStopPoint>
+<ScheduledStopPoint id="s:lugano"><Name>LUGANO &amp; LAGO</Name><Location><Longitude>8.9</Longitude><Latitude>46.0</Latitude></Location></ScheduledStopPoint>
+<DayTypeAssignment id="a:1"><OperatingPeriodRef ref="u:week"/><DayTypeRef ref="d:week"/></DayTypeAssignment>
+<DayTypeAssignment id="a:2"><OperatingPeriodRef ref="u:never"/><DayTypeRef ref="d:never"/></DayTypeAssignment>
+<UicOperatingPeriod id="u:week"><FromDate>2026-12-13T00:00:00</FromDate><ValidDayBits>0111110011111000</ValidDayBits></UicOperatingPeriod>
+<UicOperatingPeriod id="u:never"><FromDate>2026-12-13T00:00:00</FromDate><ValidDayBits>000</ValidDayBits></UicOperatingPeriod>
+</PublicationDelivery>
+"""
+
+priv fn read(text: str, step: u64) -> Timetable fails { Error } {
+    let data = std.bytes.of_str(text.trim())
+    let r = Reader.new()
+    let at: u64 = 0
+    while at < data.len() {
+        let end = std.num.min(at + step, data.len())
+        r.push(data[at..end])?
+        at = end
+    }
+    Reader.finish(move r)?
+}
+
+priv fn file(feed: Gtfs, name: str) -> str {
+    for f in feed.files {
+        if f.name == name { return std.text.from_utf8_lossy(f.text.view_of()) }
+    }
+    "missing"
+}
+
+priv fn refusal(text: str) -> Option<Error> {
+    try { let _ = read(text, 4_096)?; .None } catch { e => .Some(e) }
+}
+
+test "a rail feed: times past midnight, stops in order, shared calendar" {
+    let feed = gtfs(read(SAMPLE, 4_096)?, GtfsOptions { modes: ["rail"] })?
+    assert feed.trips == 1
+    assert feed.skipped.is_empty()
+    assert file(feed, "stop_times.txt").trim() == """
+trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type
+j:night,23:30:00,23:30:00,s:rome,1,0,1
+j:night,23:58:00,24:02:00,s:airport,2,0,0
+j:night,26:00:00,26:00:00,s:lugano,10,1,0
+""".trim()
+    assert file(feed, "trips.txt") == "route_id,service_id,trip_id,trip_short_name\nl:ic,1,j:night,799\n"
+    assert file(feed, "calendar.txt").trim() == """
+service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date
+1,1,1,1,1,1,0,0,20261214,20261225
+""".trim()
+    assert file(feed, "routes.txt") == "route_id,agency_id,route_short_name,route_long_name,route_type\nl:ic,o:1,ICN,Intercity Notte,2\n"
+    assert file(feed, "stops.txt").trim() == """
+stop_id,stop_code,stop_name,stop_lat,stop_lon
+s:rome,8409,ROMA TERMINI,41.90,12.5
+s:lugano,,LUGANO & LAGO,46.0,8.9
+s:airport,,FIUMICINO & CO,41.7,12.2
+""".trim()
+    assert file(feed, "agency.txt") == "agency_id,agency_name,agency_url,agency_timezone\no:1,\"Ferrovie, \"\"FS\"\"\",https://example.com,Europe/Rome\n"
+}
+
+test "a journey read without GTFS: its stops, times and days" {
+    let t = read(SAMPLE, 4_096)?
+    let journey = t.journeys[0].clone()
+    let points = t.points_of(t.patterns[journey.pattern.to_u64()])
+    let calls = t.calls_of(journey)
+    assert points.len() == 3
+    assert t.stops[points[1].stop.to_u64()].name == "FIUMICINO & CO"
+    assert calls[0].arrival == NO_TIME
+    assert calls[2].arrival == 26 * 3_600
+    let days = t.days_of(journey)
+    assert Date.from_day(days.first) == (Date { year: 2026, month: 12, day: 14 })
+    assert days.bits.len() == 12
+}
+
+test "a day off the weekly rule goes to calendar_dates" {
+    // Two Wednesdays, one with the train: not the rule, so the 16th is added by hand.
+    let one_off = SAMPLE.replace("0111110011111000", "0111110111011000")
+    let feed = gtfs(read(one_off, 4_096)?, GtfsOptions { modes: ["rail"] })?
+    assert file(feed, "calendar_dates.txt") == "service_id,date,exception_type\n1,20261216,1\n"
+}
+
+test "every mode, and the journeys left out are named" {
+    let t = read(SAMPLE, 4_096)?
+    let feed = gtfs(t, GtfsOptions {})?
+    assert feed.trips == 2
+    assert feed.skipped.len() == 1
+    assert t.journeys[feed.skipped[0].journey].id == "j:never"
+    assert feed.skipped[0].reason == .NeverRuns
+}
+
+test "one broken journey does not lose the others" {
+    let stray = gtfs(read(SAMPLE.replace("id=\"p:3\"", "id=\"p:4\""), 4_096)?, GtfsOptions {})?
+    assert stray.trips == 1
+    assert stray.skipped[0].reason == .StrayTime
+    let back = gtfs(read(SAMPLE.replace("23:58:00", "22:58:00"), 4_096)?, GtfsOptions {})?
+    assert back.skipped[0].reason == .BackInTime
+    assert !file(back, "stop_times.txt").contains("j:night")
+}
+
+test "the cut between chunks changes nothing" (seed: u64) {
+    let whole = gtfs(read(SAMPLE, 1_000_000)?, GtfsOptions {})?
+    let cut = gtfs(read(SAMPLE, seed + 1)?, GtfsOptions {})?
+    for i in 0..whole.files.len() {
+        assert std.bytes.cmp(whole.files[i].text, cut.files[i].text) == .Equal
+    }
+}
+
+test "files that cannot be trusted are refused" {
+    assert refusal("<A><Line id=\"l\"/>") == .Some(.Truncated)
+    assert refusal("") == .Some(.Truncated)
+    assert refusal("<A><Line id=\"l\"/><Line id=\"l\"/></A>") == .Some(.BadId { kind: .Line, id: "l" })
+    assert refusal("<A><Line/></A>") == .Some(.BadId { kind: .Line, id: "" })
+    assert refusal(SAMPLE.replace("id=\"s:lugano\"", "id=\"s:other\"")) == .Some(.Unknown { kind: .Stop, id: "s:lugano" })
+    assert refusal(SAMPLE.replace("id=\"p:night\"", "id=\"p:day\"")) == .Some(.Unknown { kind: .Pattern, id: "p:night" })
+    assert refusal(SAMPLE.replace("<OperatingPeriodRef ref=\"u:never\"/>", "<Date>2026-12-13</Date>")) == .Some(.Unsupported { id: "a:2" })
+    assert refusal(SAMPLE.replace("0111110011111000", "01x")) == .Some(.BadValue { id: "u:week", value: "01x" })
+    assert refusal(SAMPLE.replace("23:58:00", "23:61:00")) == .Some(.BadValue { id: "p:2", value: "23:61:00" })
+    assert refusal(SAMPLE.replace("2026-12-13T00:00:00</FromDate><ValidDayBits>000", "2026-02-30</FromDate><ValidDayBits>1"))
+        == .Some(.BadValue { id: "u:never", value: "2026-02-30" })
+    assert refusal("<A></A></A>") == .Some(.Unbalanced)
+}
+
+test "leap days and centuries" {
+    assert Date.from_day(0) == (Date { year: 1970, month: 1, day: 1 })
+    assert Date.from_day(11_016) == (Date { year: 2000, month: 2, day: 29 })
+    assert (Date { year: 2100, month: 3, day: 1 }).to_day() - (Date { year: 2100, month: 2, day: 28 }).to_day() == 1
+}

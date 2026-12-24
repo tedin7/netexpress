@@ -1,0 +1,117 @@
+namespace netex
+
+/// Marks a `Call` side the file gives no time for.
+pub const NO_TIME: i64 = -1
+
+/// Marks a reference the file leaves out, such as a line without an operator.
+pub const NONE: u32 = 0xFFFF_FFFF
+
+/// A company that runs trains, buses or boats.
+pub struct Operator {
+    pub id: str = ""
+    pub name: str = ""
+    pub url: str = ""
+}
+
+/// A line. `mode` is the NeTEx word: `rail`, `bus`, `metro`, `tram`, `water`...
+pub struct Line {
+    pub id: str = ""
+    pub name: str = ""
+    pub short_name: str = ""
+    pub public_code: str = ""
+    pub mode: str = ""
+    pub operator: u32 = NONE
+}
+
+/// A stop. The coordinates are the decimal text of the file, so no digit is lost.
+pub struct Stop {
+    pub id: str = ""
+    pub name: str = ""
+    pub public_code: str = ""
+    pub lat: str = ""
+    pub lon: str = ""
+}
+
+/// One stop of a pattern. `stop` indexes `Timetable.stops`.
+@derive(Copy)
+pub struct Point {
+    pub stop: u32
+    pub order: u32
+    pub board: bool
+    pub alight: bool
+}
+
+/// The stops a journey makes, in order: `Timetable.points_of` gives them.
+pub struct Pattern {
+    pub id: str = ""
+    pub line: u32 = NONE
+    priv first: u64 = 0
+    priv count: u64 = 0
+}
+
+/// Seconds after midnight of the service day, 86,400 and more after the next midnight, or `NO_TIME`.
+@derive(Copy)
+pub struct Call {
+    pub arrival: i64
+    pub departure: i64
+}
+
+/// One vehicle journey. `name` is what the publisher puts there, often the train number.
+pub struct Journey {
+    pub id: str = ""
+    pub name: str = ""
+    pub mode: str = ""
+    pub pattern: u32 = NONE
+    /// Times given for stops outside the pattern. Such a journey cannot be trusted.
+    pub stray_times: u64 = 0
+    priv first_call: u64 = 0
+    priv first_day_type: u64 = 0
+    priv day_types: u64 = 0
+}
+
+/// Days as one byte each, `'1'` or `'0'`, from `first` (days after 1970-01-01).
+pub struct Days {
+    pub first: i64 = 0
+    pub bits: Vec<u8> = []
+}
+
+/// A whole file. References between the lists are indexes, all checked by `Reader.finish`.
+pub struct Timetable {
+    pub timezone: str = ""
+    pub operators: Vec<Operator> = []
+    pub lines: Vec<Line> = []
+    pub stops: Vec<Stop> = []
+    pub patterns: Vec<Pattern> = []
+    pub journeys: Vec<Journey> = []
+    priv points: Vec<Point> = []
+    priv calls: Vec<Call> = []
+    priv periods: Vec<Days> = []
+    priv day_types: Vec<u32> = []
+    /// Periods of day type `d`: `day_periods[day_starts[d]..day_starts[d + 1]]`.
+    priv day_starts: Vec<u64> = []
+    priv day_periods: Vec<u32> = []
+}
+
+/// The stops of `pattern`, in travel order.
+pub fn Timetable.points_of(t: Timetable, pattern: Pattern) -> [Point] {
+    t.points[pattern.first..pattern.first + pattern.count]
+}
+
+/// The times of `journey`, one for each point of its pattern.
+pub fn Timetable.calls_of(t: Timetable, journey: Journey) -> [Call] {
+    let count = t.patterns[journey.pattern.to_u64()].count
+    t.calls[journey.first_call..journey.first_call + count]
+}
+
+/// The days `journey` runs, from the first to the last one. Empty when it never runs.
+pub fn Timetable.days_of(t: Timetable, journey: Journey) -> Days {
+    let all = Days {}
+    for k in journey.first_day_type..journey.first_day_type + journey.day_types {
+        let d = t.day_types[k].to_u64()
+        for p in t.day_starts[d]..t.day_starts[d + 1] {
+            merge_days(mut all, t.periods[t.day_periods[p].to_u64()])
+        }
+    }
+    trim_days(mut all)
+    all
+}
