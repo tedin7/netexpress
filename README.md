@@ -1,4 +1,4 @@
-# blood-netex
+# netexpress
 
 Reads [NeTEx](https://netex-cen.eu) timetables, the European standard for public transport data, in pure [Blood](https://github.com/anomalyco/blood), and writes them as [GTFS](https://gtfs.org).
 
@@ -7,7 +7,7 @@ It reads files a chunk at a time and writes the feed a piece at a time, so memor
 ## Install
 
 ```sh
-blood pkg add github:tedin7/blood-netex@v0.1.0 --name netex
+blood pkg add github:tedin7/netexpress@v0.1.0 --name netex
 ```
 
 ## Use
