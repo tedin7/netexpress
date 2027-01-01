@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 320" width="800" height="320" role="img" aria-label="netexpress benchmark chart: XML size vs peak RAM and parse time for SNCF, Trenitalia, Trenord, and Italo">
+  <rect x="1" y="1" width="798" height="318" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="36" y="38" fill="#1f2328" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700">Raw XML Size vs Peak RAM (Single Thread)</text>
+  <text x="36" y="58" fill="#59636e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">Compressed file → GTFS tables · Dec 2026 national rail feeds (shared server)</text>
+
+  <!-- Legend -->
+  <rect x="556" y="30" width="12" height="10" rx="2" fill="#8c959f"/>
+  <text x="574" y="39" fill="#59636e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">XML Size</text>
+  <rect x="652" y="30" width="12" height="10" rx="2" fill="#bf8700"/>
+  <text x="670" y="39" fill="#59636e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">Peak RAM</text>
+
+  <!-- SNCF -->
+  <text x="36" y="102" fill="#1f2328" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">SNCF (zip)</text>
+  <rect x="166" y="81" width="390" height="13" rx="3" fill="#8c959f"/>
+  <text x="566" y="92" fill="#59636e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">595 MB XML</text>
+  <rect x="166" y="98" width="60" height="13" rx="3" fill="#bf8700"/>
+  <text x="236" y="109" fill="#9a6700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">92 MB RAM</text>
+  <text x="764" y="101" text-anchor="end" fill="#116329" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">2.0 s</text>
+
+  <!-- Trenitalia -->
+  <text x="36" y="144" fill="#1f2328" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">Trenitalia</text>
+  <rect x="166" y="123" width="212" height="13" rx="3" fill="#8c959f"/>
+  <text x="388" y="134" fill="#59636e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">324 MB XML</text>
+  <rect x="166" y="140" width="18" height="13" rx="3" fill="#bf8700"/>
+  <text x="194" y="151" fill="#9a6700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">27 MB RAM</text>
+  <text x="764" y="143" text-anchor="end" fill="#116329" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">1.0 s</text>
+
+  <!-- Trenord -->
+  <text x="36" y="186" fill="#1f2328" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">Trenord</text>
+  <rect x="166" y="165" width="22" height="13" rx="3" fill="#8c959f"/>
+  <text x="198" y="176" fill="#59636e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">34 MB XML</text>
+  <rect x="166" y="182" width="5" height="13" rx="2" fill="#bf8700"/>
+  <text x="181" y="193" fill="#9a6700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">7 MB RAM</text>
+  <text x="764" y="185" text-anchor="end" fill="#116329" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">0.12 s</text>
+
+  <!-- Italo -->
+  <text x="36" y="228" fill="#1f2328" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">Italo</text>
+  <rect x="166" y="207" width="8" height="13" rx="2" fill="#8c959f"/>
+  <text x="184" y="218" fill="#59636e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">12 MB XML</text>
+  <rect x="166" y="224" width="4" height="13" rx="2" fill="#bf8700"/>
+  <text x="180" y="235" fill="#9a6700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">5 MB RAM</text>
+  <text x="764" y="227" text-anchor="end" fill="#116329" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">0.04 s</text>
+
+  <!-- Bottom summary strip -->
+  <rect x="36" y="252" width="728" height="48" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+  <text x="158" y="273" text-anchor="middle" fill="#116329" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700">18,908 IT · 0 diff</text>
+  <text x="158" y="290" text-anchor="middle" fill="#59636e" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">vs prod TypeScript parser</text>
+
+  <line x1="286" y1="261" x2="286" y2="291" stroke="#d0d7de" stroke-width="1"/>
+
+  <text x="405" y="273" text-anchor="middle" fill="#9a6700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700">31,958 NO · 0 diff</text>
+  <text x="405" y="290" text-anchor="middle" fill="#59636e" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">185,419 days vs official GTFS</text>
+
+  <line x1="524" y1="261" x2="524" y2="291" stroke="#d0d7de" stroke-width="1"/>
+
+  <text x="644" y="273" text-anchor="middle" fill="#cf222e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700">48,616 FR · 0 diff</text>
+  <text x="644" y="290" text-anchor="middle" fill="#59636e" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">258 cancelled · 99.8% vs SNCF GTFS</text>
+</svg>

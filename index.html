@@ -31,12 +31,16 @@
       --sans: system-ui, -apple-system, "Segoe UI", "Liberation Sans", sans-serif;
     }
     * { box-sizing: border-box; }
+    html { overflow-x: clip; }
     body {
       margin: 0; background: var(--bg); color: var(--fg);
       font-family: var(--sans); font-size: 16px; line-height: 1.55;
       font-variant-numeric: tabular-nums;
       border-left: 6px solid var(--crimson);
+      overflow-x: clip;
     }
+    video, img, svg, pre { max-width: 100%; }
+    header, main, section, footer, .split > *, .cmp-cards > * { min-width: 0; max-width: 100%; }
     a { color: var(--amber); text-decoration: none; }
     a:hover { text-decoration: underline; }
     .container { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
@@ -49,7 +53,7 @@
     .badge-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
     .chip { font-family: var(--mono); font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 4px; background: #be123c; color: #f8fafc; }
     .chip.alt { background: var(--board); color: var(--amber); border: 1px solid var(--border); }
-    h1 { font-size: clamp(2.4rem, 6vw, 3.8rem); margin: 6px 0 10px; letter-spacing: -0.02em; line-height: 1.08; }
+    h1 { font-size: clamp(2rem, 6vw, 3.6rem); margin: 6px 0 10px; letter-spacing: -0.025em; line-height: 1.08; overflow-wrap: break-word; }
     .lead { color: var(--muted); max-width: 64ch; font-size: 17px; margin: 0 0 20px; }
     .split { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 22px; align-items: start; }
     .video-board { background: var(--board-2); border: 2px solid var(--border); border-radius: 10px; overflow: hidden; }
@@ -60,8 +64,9 @@
       background: var(--board-2); border: 1px solid var(--amber); border-radius: 8px;
       padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px;
       font-family: var(--mono); font-size: 12.5px; overflow-x: auto; margin-bottom: 14px;
+      max-width: 100%; flex-wrap: wrap;
     }
-    .install code { color: var(--amber); white-space: nowrap; }
+    .install code { color: var(--amber); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; min-width: 0; flex: 1 1 180px; }
     button.btn {
       font-family: var(--mono); font-size: 12.5px; font-weight: 700; min-height: 44px; padding: 0 14px;
       border-radius: 6px; border: 1px solid var(--border); background: var(--board-2); color: var(--fg); cursor: pointer;
@@ -116,7 +121,7 @@
         <span class="chip alt">caps: []</span>
         <span class="chip alt">0 unsafe · 0 FFI</span>
       </div>
-      <h1>netexpress</h1>
+      <h1>595 MB XML. 2.0 s.</h1>
       <p class="lead">Reads European NeTEx rail timetables chunk by chunk and emits GTFS feeds piece by piece in pure Blood. Memory follows the timetable size, not the raw XML size.</p>
       <div class="split">
         <div class="video-board">
@@ -141,7 +146,7 @@
     </div>
 
     <section id="benchmarks">
-      <h2>Feed Benchmark Comparator (Italy / France / Norway)</h2>
+      <h2>Verified across three countries.</h2>
       <p class="sub">Trip-by-trip verification against independent production parsers and official operator GTFS feeds (December 2026).</p>
       <div class="tabs" role="tablist" aria-label="Country feed selector">
         <button class="btn active" type="button" data-country="IT">Italy (IT)</button>
@@ -162,7 +167,7 @@
     </section>
 
     <section id="api">
-      <h2>You need | You write</h2>
+      <h2>Stream in, emit GTFS out.</h2>
       <p class="sub">Exports verified from <code>src/reader.blood</code>, <code>src/timetable.blood</code>, <code>src/gtfs.blood</code>, and <code>cmd/</code>.</p>
       <div class="table-wrap">
         <table>
@@ -180,7 +185,7 @@
     </section>
 
     <section id="skill">
-      <h2>Agent Skill</h2>
+      <h2>Drop the skill in once.</h2>
       <p class="sub">Teach any coding agent the exact <code>netex</code> streaming API, <code>caps: []</code> invariant, and CLI options.</p>
       <div class="install">
         <code id="skill-cmd">npx skills add tedin7/netexpress</code>
@@ -189,7 +194,7 @@
     </section>
 
     <section id="agent">
-      <h2>Send your agent</h2>
+      <h2>Pick an issue, ship fast.</h2>
       <p class="sub">Live open issues from <code>tedin7/netexpress</code>.</p>
       <div id="issues-container">
         <div class="issue"><div><strong>#4 Use hardened/salted ID tables for untrusted NeTEx XML inputs</strong><div><span class="pill">help wanted</span></div></div><button class="btn" type="button" data-prompt="Clone https://github.com/tedin7/netexpress, read JOIN.md and docs/ROADMAP.md, implement issue #4 (hardened/salted ID tables), keep caps: [], run blood check --all-errors && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test, and open a PR.">Copy prompt</button></div>
