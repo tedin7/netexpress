@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  blood:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood 0.0.28
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.blood/toolchains/v0.0.28" "$HOME/.blood/bin"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz" -o /tmp/blood.tar.gz
+          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  /tmp/blood.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood/toolchains/v0.0.28"
+          ln -sfn "../toolchains/v0.0.28" "$HOME/.blood/default"
+          ln -sfn ../default/blood "$HOME/.blood/bin/blood"
+          ln -sfn ../default/blood-dev "$HOME/.blood/bin/blood-dev"
+          rm -f /tmp/blood.tar.gz
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
+
+      - name: Type-check
+        run: blood check --all-errors
+
+      - name: Lint
+        run: blood lint
+
+      - name: Test
+        env:
+          BLOOD_NO_VERDICT_CACHE: "1"
+        run: blood test

@@ -2,6 +2,8 @@
 
 [![BloodPkg](https://bloodpkg.org/badge/tedin7/netexpress.svg)](https://bloodpkg.org/pkg/tedin7/netexpress/)
 
+[![CI](https://github.com/tedin7/netexpress/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/netexpress/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+
 Reads [NeTEx](https://netex-cen.eu) timetables, the European standard for public transport data, in pure [Blood](https://github.com/anomalyco/blood), and writes them as [GTFS](https://gtfs.org).
 
 It reads files a chunk at a time and writes the feed a piece at a time, so memory follows the timetable and not the size of the XML. No `unsafe`, no FFI, `caps: []`. The only dependency is Blood's own `xml`.

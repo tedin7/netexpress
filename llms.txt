@@ -1,0 +1,36 @@
+# netexpress
+
+> Streaming pure-Blood NeTEx public transport timetable reader and GTFS exporter (plus netex2gtfs CLI).
+
+## Install
+
+- `blood pkg add github:tedin7/netexpress@v0.1.0 --name netex`
+- Repository: https://github.com/tedin7/netexpress
+- Package name: `netex`
+- Capabilities: caps: [] (pure Blood, no unsafe, no FFI; depends only on Blood's official xml package)
+- Toolchain verified: Blood 0.0.28
+
+## What It Does
+
+- Verified trip-by-trip against real December 2026 feeds: Italy (Trenitalia, Italo, Trenord — 18,908 trips, 0 diff), Norway (Flytoget, Go-Ahead, SJ, Vy — 31,958 trips, 0 diff), France (SNCF — 48,616 trips).
+- Processes 595 MB SNCF XML zip in ~2.0 s / 92 MB peak RAM on one thread.
+- Strict reference validation and explicit `feed.skipped` reporting.
+
+## Key API
+
+- `netex.Reader` — chunk-at-a-time streaming parser (`push`, `next_file`, `finish`).
+- `timetable.feed(netex.GtfsOptions { ... })` — incremental GTFS file writer via `feed.next(timetable, mut piece)`.
+- `netex2gtfs` (`cmd/`) — command-line converter with `--mode`, `--timezone`, `--url`, `--agency`.
+
+## Verification
+
+- `blood check --all-errors`, `blood lint`, `BLOOD_NO_VERDICT_CACHE=1 blood test`
+
+## Docs & Onboarding
+
+- [README](README.md): Overview, examples, and limits
+- [JOIN.md](JOIN.md): One-line coding-agent prompt and contributor quickstart
+- [docs/ROADMAP.md](docs/ROADMAP.md): Current capabilities and planned expansion
+- [CONTRIBUTING.md](CONTRIBUTING.md): Project layout, local checks, and PR checklist
+- [Issues](https://github.com/tedin7/netexpress/issues): Scoped `good first issue` and `help wanted` tasks
+- [Discussions](https://github.com/tedin7/netexpress/discussions): Design ideas and questions
