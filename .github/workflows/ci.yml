@@ -22,7 +22,7 @@ jobs:
           curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz" -o /tmp/blood.tar.gz
           echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  /tmp/blood.tar.gz" | sha256sum -c -
           tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood/toolchains/v0.0.28"
-          ln -sfn "../toolchains/v0.0.28" "$HOME/.blood/default"
+          ln -sfn "toolchains/v0.0.28" "$HOME/.blood/default"
           ln -sfn ../default/blood "$HOME/.blood/bin/blood"
           ln -sfn ../default/blood-dev "$HOME/.blood/bin/blood-dev"
           rm -f /tmp/blood.tar.gz
