@@ -1,12 +1,35 @@
+[![netexpress — European rail NeTEx to GTFS engine in pure Blood](site/headline.png)](https://tedin7.github.io/netexpress/)
+
 # netexpress
 
 [![BloodPkg](https://bloodpkg.org/badge/tedin7/netexpress.svg)](https://bloodpkg.org/pkg/tedin7/netexpress/)
+[![CI](https://github.com/tedin7/netexpress/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/netexpress/actions/workflows/ci.yml)
 
-[![CI](https://github.com/tedin7/netexpress/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/netexpress/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+[Live Site](https://tedin7.github.io/netexpress/) · [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [Skill](skills/netexpress/SKILL.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [llms.txt](llms.txt)
 
 Reads [NeTEx](https://netex-cen.eu) timetables, the European standard for public transport data, in pure [Blood](https://github.com/anomalyco/blood), and writes them as [GTFS](https://gtfs.org).
 
 It reads files a chunk at a time and writes the feed a piece at a time, so memory follows the timetable and not the size of the XML. No `unsafe`, no FFI, `caps: []`. The only dependency is Blood's own `xml`.
+
+## You need | You write
+
+| You need | You write |
+|---|---|
+| Stream XML chunks | `let reader = netex.Reader.new(); reader.push(chunk)?` |
+| Split multi-file timetables | `reader.next_file()?` |
+| Finalize &amp; validate refs | `let timetable = netex.Reader.finish(move reader)?` |
+| Write GTFS feed tables | `let feed = timetable.feed(netex.GtfsOptions { modes: ["rail"] })?` |
+| CLI conversion | `./netex2gtfs --mode rail timetable.xml.gz gtfs/` |
+
+### Agent Skill & Help Build It
+
+```sh
+npx skills add tedin7/netexpress
+```
+
+```text
+Clone https://github.com/tedin7/netexpress, read JOIN.md, docs/ROADMAP.md, and llms.txt, pick an open good first issue, keep caps: [], run blood check --all-errors && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test, and open a PR.
+```
 
 ## Install
 

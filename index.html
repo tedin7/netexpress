@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>netexpress — Streaming NeTEx to GTFS Rail Timetable Engine in Blood</title>
+  <meta name="description" content="Pure Blood streaming NeTEx timetable reader and GTFS writer with caps: [], zero unsafe, zero FFI. Parses 595 MB SNCF XML zip in 2.0 s and 92 MB RAM. Verified across Italy, Norway, and France.">
+  <meta property="og:title" content="netexpress — European Rail NeTEx → GTFS Engine">
+  <meta property="og:description" content="595 MB SNCF NeTEx zip parsed in 2.0 s / 92 MB RAM. 18,908 Italian trips and 31,958 Norwegian trips verified with 0 diff.">
+  <meta property="og:image" content="https://tedin7.github.io/netexpress/site/share.png">
+  <meta property="og:url" content="https://tedin7.github.io/netexpress/">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="netexpress — Pure Blood NeTEx → GTFS">
+  <meta name="twitter:description" content="caps: [], zero unsafe, zero FFI. 595 MB SNCF zip in 2.0s / 92 MB RAM.">
+  <meta name="twitter:image" content="https://tedin7.github.io/netexpress/site/share.png">
+  <link rel="canonical" href="https://tedin7.github.io/netexpress/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%23111827'/%3E%3Crect x='0' y='0' width='6' height='32' fill='%23e11d48'/%3E%3Crect x='10' y='8' width='16' height='5' rx='1' fill='%23facc15'/%3E%3Crect x='10' y='18' width='12' height='5' rx='1' fill='%23f1f5f9'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #111827;
+      --board: #1a2234;
+      --board-2: #0d1320;
+      --border: #2f3c55;
+      --fg: #f1f5f9;
+      --muted: #a3b2c7;
+      --amber: #facc15;
+      --crimson: #e11d48;
+      --green: #22c55e;
+      --mono: ui-monospace, "Liberation Mono", "DejaVu Sans Mono", Menlo, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", "Liberation Sans", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--fg);
+      font-family: var(--sans); font-size: 16px; line-height: 1.55;
+      font-variant-numeric: tabular-nums;
+      border-left: 6px solid var(--crimson);
+    }
+    a { color: var(--amber); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+    header { background: var(--board-2); border-bottom: 2px solid var(--amber); }
+    .head-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 14px 0; flex-wrap: wrap; }
+    .sign { font-family: var(--mono); font-weight: 700; font-size: 17px; color: var(--amber); letter-spacing: 0.04em; }
+    .nav { display: flex; gap: 16px; font-family: var(--mono); font-size: 13px; flex-wrap: wrap; }
+    .nav a { color: var(--fg); padding: 6px 2px; }
+    .hero { padding: 38px 0 30px; }
+    .badge-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .chip { font-family: var(--mono); font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 4px; background: #be123c; color: #f8fafc; }
+    .chip.alt { background: var(--board); color: var(--amber); border: 1px solid var(--border); }
+    h1 { font-size: clamp(2.4rem, 6vw, 3.8rem); margin: 6px 0 10px; letter-spacing: -0.02em; line-height: 1.08; }
+    .lead { color: var(--muted); max-width: 64ch; font-size: 17px; margin: 0 0 20px; }
+    .split { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 22px; align-items: start; }
+    .video-board { background: var(--board-2); border: 2px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .video-board video { width: 100%; height: auto; display: block; aspect-ratio: 16/9; }
+    .video-foot { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-top: 1px solid var(--border); font-family: var(--mono); font-size: 12px; color: var(--amber); }
+    .side-board { background: var(--board); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .install {
+      background: var(--board-2); border: 1px solid var(--amber); border-radius: 8px;
+      padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      font-family: var(--mono); font-size: 12.5px; overflow-x: auto; margin-bottom: 14px;
+    }
+    .install code { color: var(--amber); white-space: nowrap; }
+    button.btn {
+      font-family: var(--mono); font-size: 12.5px; font-weight: 700; min-height: 44px; padding: 0 14px;
+      border-radius: 6px; border: 1px solid var(--border); background: var(--board-2); color: var(--fg); cursor: pointer;
+    }
+    button.btn:hover { border-color: var(--amber); }
+    button.btn-amber { background: var(--amber); color: #111827; border-color: var(--amber); }
+    button.btn-amber:hover { background: #eab308; }
+    .flap-row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 14px; }
+    .flap-row:last-child { border-bottom: 0; }
+    .flap-row strong { color: var(--amber); }
+
+    section { padding: 34px 0; border-top: 1px solid var(--border); }
+    h2 { font-family: var(--mono); font-size: 21px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--amber); margin: 0 0 8px; }
+    .sub { color: var(--muted); font-size: 15px; margin: 0 0 18px; }
+    .tabs { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+    .tabs button.active { background: #be123c; border-color: #e11d48; color: #f8fafc; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--board); }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-family: var(--mono); font-size: 12px; text-transform: uppercase; color: var(--amber); background: var(--board-2); }
+    td code { font-family: var(--mono); font-size: 13px; color: #fde047; }
+    .cmp-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 16px; }
+    .cmp-card { background: var(--board); border: 1px solid var(--border); border-top: 4px solid var(--amber); border-radius: 8px; padding: 14px; }
+    .cmp-card.red { border-top-color: var(--crimson); }
+    .cmp-card.grn { border-top-color: var(--green); }
+    .cmp-card strong { display: block; font-family: var(--mono); font-size: 24px; }
+    .cmp-card span { font-size: 13px; color: var(--muted); }
+    .issue { background: var(--board); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .pill { font-family: var(--mono); font-size: 11px; color: #fda4af; border: 1px solid rgba(225,29,72,0.55); padding: 2px 8px; border-radius: 4px; margin-right: 6px; }
+    footer { padding: 26px 0 40px; border-top: 2px solid var(--border); font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+    @media (max-width: 860px) { .split, .cmp-cards { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container head-row">
+      <a class="sign" href="#top">NETEXPRESS · PARTENZE</a>
+      <nav class="nav" aria-label="Primary">
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#api">API</a>
+        <a href="#skill">Skill</a>
+        <a href="#agent">Issues</a>
+        <a href="https://github.com/tedin7/netexpress">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top" class="container">
+    <div class="hero">
+      <div class="badge-row">
+        <span class="chip">NeTEx → GTFS</span>
+        <span class="chip alt">caps: []</span>
+        <span class="chip alt">0 unsafe · 0 FFI</span>
+      </div>
+      <h1>netexpress</h1>
+      <p class="lead">Reads European NeTEx rail timetables chunk by chunk and emits GTFS feeds piece by piece in pure Blood. Memory follows the timetable size, not the raw XML size.</p>
+      <div class="split">
+        <div class="video-board">
+          <video id="demo-video" src="site/demo.mp4" autoplay loop muted playsinline poster="site/headline.png" aria-label="Animated railway departure board showing 595 MB SNCF NeTEx XML streaming in 2.0s and 92 MB RAM"></video>
+          <div class="video-foot">
+            <span>SNCF 595 MB → 2.0 s / 92 MB RAM</span>
+            <button class="btn" id="video-toggle" type="button" aria-pressed="false" style="min-height:36px;">Pause</button>
+          </div>
+        </div>
+        <div class="side-board">
+          <div class="install">
+            <code id="install-cmd">blood pkg add github:tedin7/netexpress@v0.1.0 --name netex</code>
+            <button class="btn btn-amber" type="button" data-copy="install-cmd">Copy</button>
+          </div>
+          <div class="flap-row"><span>SNCF (zip)</span><strong>595 MB · 2.0 s · 92 MB</strong></div>
+          <div class="flap-row"><span>Trenitalia</span><strong>324 MB · 1.0 s · 27 MB</strong></div>
+          <div class="flap-row"><span>Trenord</span><strong>34 MB · 0.12 s · 7 MB</strong></div>
+          <div class="flap-row"><span>Italo</span><strong>12 MB · 0.04 s · 5 MB</strong></div>
+          <div class="flap-row"><span>Single thread</span><strong style="color:var(--green);">Verified Dec 2026</strong></div>
+        </div>
+      </div>
+    </div>
+
+    <section id="benchmarks">
+      <h2>Feed Benchmark Comparator (Italy / France / Norway)</h2>
+      <p class="sub">Trip-by-trip verification against independent production parsers and official operator GTFS feeds (December 2026).</p>
+      <div class="tabs" role="tablist" aria-label="Country feed selector">
+        <button class="btn active" type="button" data-country="IT">Italy (IT)</button>
+        <button class="btn" type="button" data-country="FR">France (FR)</button>
+        <button class="btn" type="button" data-country="NO">Norway (NO)</button>
+      </div>
+      <div class="cmp-cards">
+        <div class="cmp-card"><strong id="cmp-trips">18,908</strong><span>trips verified</span></div>
+        <div class="cmp-card grn"><strong id="cmp-diff">0 diff</strong><span id="cmp-against">vs prod TypeScript parser</span></div>
+        <div class="cmp-card red"><strong id="cmp-ops">3 ops</strong><span id="cmp-names">Trenitalia · Italo · Trenord</span></div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Feed / Operator</th><th>XML Size</th><th>Parse Time</th><th>Peak RAM</th><th>Parity Note</th></tr></thead>
+          <tbody id="cmp-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="api">
+      <h2>You need | You write</h2>
+      <p class="sub">Exports verified from <code>src/reader.blood</code>, <code>src/timetable.blood</code>, <code>src/gtfs.blood</code>, and <code>cmd/</code>.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>You need</th><th>You write</th></tr></thead>
+          <tbody>
+            <tr><td>Stream XML chunks into a reader</td><td><code>let reader = netex.Reader.new(); reader.push(chunk)?</code></td></tr>
+            <tr><td>Handle split multi-file timetables</td><td><code>reader.next_file()?</code></td></tr>
+            <tr><td>Finalize &amp; verify all cross-refs</td><td><code>let timetable = netex.Reader.finish(move reader)?</code></td></tr>
+            <tr><td>Stream GTFS output tables</td><td><code>let feed = timetable.feed(netex.GtfsOptions { modes: ["rail"] })?</code></td></tr>
+            <tr><td>Convert from the command line</td><td><code>./netex2gtfs --mode rail timetable.xml.gz gtfs/</code></td></tr>
+            <tr><td>Check, lint &amp; test locally</td><td><code>blood check --all-errors &amp;&amp; blood lint &amp;&amp; blood test</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="skill">
+      <h2>Agent Skill</h2>
+      <p class="sub">Teach any coding agent the exact <code>netex</code> streaming API, <code>caps: []</code> invariant, and CLI options.</p>
+      <div class="install">
+        <code id="skill-cmd">npx skills add tedin7/netexpress</code>
+        <button class="btn btn-amber" type="button" data-copy="skill-cmd">Copy</button>
+      </div>
+    </section>
+
+    <section id="agent">
+      <h2>Send your agent</h2>
+      <p class="sub">Live open issues from <code>tedin7/netexpress</code>.</p>
+      <div id="issues-container">
+        <div class="issue"><div><strong>#4 Use hardened/salted ID tables for untrusted NeTEx XML inputs</strong><div><span class="pill">help wanted</span></div></div><button class="btn" type="button" data-prompt="Clone https://github.com/tedin7/netexpress, read JOIN.md and docs/ROADMAP.md, implement issue #4 (hardened/salted ID tables), keep caps: [], run blood check --all-errors && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test, and open a PR.">Copy prompt</button></div>
+        <div class="issue"><div><strong>#3 Support optional GTFS frequencies / calendar_dates edge-case fixtures</strong><div><span class="pill">good first issue</span></div></div><button class="btn" type="button" data-prompt="Clone https://github.com/tedin7/netexpress, read JOIN.md and docs/ROADMAP.md, implement issue #3 (optional GTFS frequencies / calendar_dates fixtures), keep caps: [], run blood check --all-errors && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test, and open a PR.">Copy prompt</button></div>
+        <div class="issue"><div><strong>#2 Add headsign extraction (DestinationDisplay / FrontText) to GTFS trips.txt</strong><div><span class="pill">good first issue</span></div></div><button class="btn" type="button" data-prompt="Clone https://github.com/tedin7/netexpress, read JOIN.md and docs/ROADMAP.md, implement issue #2 (DestinationDisplay / FrontText headsigns in trips.txt), keep caps: [], run blood check --all-errors && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test, and open a PR.">Copy prompt</button></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container">
+    netexpress (pkg <code>netex</code> v0.1.0) · MIT License · Independent Blood project · <a href="llms.txt">llms.txt</a> · <a href="JOIN.md">JOIN.md</a> · <a href="docs/ROADMAP.md">Roadmap</a> · <a href="SECURITY.md">Security</a>
+  </footer>
+
+  <script>
+    (function () {
+      const copy = (txt, btn) => {
+        if (!navigator.clipboard) return;
+        navigator.clipboard.writeText(txt).then(() => {
+          const old = btn.textContent; btn.textContent = "Copied"; setTimeout(() => btn.textContent = old, 1400);
+        });
+      };
+      document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => copy(document.getElementById(b.dataset.copy).textContent, b)));
+      const bindP = () => document.querySelectorAll("[data-prompt]").forEach(b => b.addEventListener("click", () => copy(b.dataset.prompt, b)));
+      bindP();
+
+      const vid = document.getElementById("demo-video");
+      const tog = document.getElementById("video-toggle");
+      if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        vid.pause(); tog.textContent = "Play"; tog.setAttribute("aria-pressed", "true");
+      }
+      tog.addEventListener("click", () => {
+        if (vid.paused) { vid.play(); tog.textContent = "Pause"; tog.setAttribute("aria-pressed", "false"); }
+        else { vid.pause(); tog.textContent = "Play"; tog.setAttribute("aria-pressed", "true"); }
+      });
+
+      const data = {
+        IT: {
+          trips: "18,908", diff: "0 diff", against: "vs production TypeScript parser", ops: "3 ops", names: "Trenitalia · Italo · Trenord",
+          rows: [
+            ["Trenitalia", "324 MB", "1.0 s", "27 MB", "Combined IT check: 0 difference"],
+            ["Trenord", "34 MB", "0.12 s", "7 MB", "Combined IT check: 0 difference"],
+            ["Italo", "12 MB", "0.04 s", "5 MB", "Combined IT check: 0 difference"],
+          ]
+        },
+        FR: {
+          trips: "48,616", diff: "0 diff", against: "vs second XML parser (99.8% vs SNCF GTFS)", ops: "1 op", names: "SNCF",
+          rows: [
+            ["SNCF (zip)", "595 MB", "2.0 s", "92 MB", "258 cancelled trips skipped cleanly; 0 diff in days/times"],
+          ]
+        },
+        NO: {
+          trips: "31,958", diff: "0 diff", against: "vs operators' official GTFS (185,419 running days)", ops: "5 ops", names: "Flytoget · Go-Ahead · SJ · Vy · Vy Buss",
+          rows: [
+            ["Flytoget / Go-Ahead / SJ / Vy / Vy Buss", "Split NeTEx", "—", "—", "0 difference in days, times, or stop positions"],
+          ]
+        }
+      };
+      const show = cc => {
+        const d = data[cc];
+        document.getElementById("cmp-trips").textContent = d.trips;
+        document.getElementById("cmp-diff").textContent = d.diff;
+        document.getElementById("cmp-against").textContent = d.against;
+        document.getElementById("cmp-ops").textContent = d.ops;
+        document.getElementById("cmp-names").textContent = d.names;
+        const tb = document.getElementById("cmp-tbody");
+        tb.innerHTML = "";
+        d.rows.forEach(r => {
+          const tr = document.createElement("tr");
+          r.forEach(c => { const td = document.createElement("td"); td.textContent = c; tr.appendChild(td); });
+          tb.appendChild(tr);
+        });
+      };
+      document.querySelectorAll("[data-country]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("[data-country]").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          show(btn.dataset.country);
+        });
+      });
+      show("IT");
+
+      fetch("https://api.github.com/repos/tedin7/netexpress/issues?state=open&per_page=10")
+        .then(r => r.ok ? r.json() : null)
+        .then(items => {
+          if (!Array.isArray(items) || !items.length) return;
+          const wrap = document.getElementById("issues-container");
+          wrap.innerHTML = "";
+          items.filter(i => !i.pull_request).forEach(issue => {
+            const row = document.createElement("div"); row.className = "issue";
+            const left = document.createElement("div");
+            const st = document.createElement("strong");
+            const a = document.createElement("a"); a.href = issue.html_url; a.textContent = "#" + issue.number + " " + issue.title;
+            st.appendChild(a);
+            const labels = document.createElement("div");
+            (issue.labels || []).forEach(lb => { const s = document.createElement("span"); s.className = "pill"; s.textContent = lb.name; labels.appendChild(s); });
+            left.appendChild(st); left.appendChild(labels);
+            const btn = document.createElement("button"); btn.className = "btn"; btn.type = "button"; btn.textContent = "Copy prompt";
+            btn.dataset.prompt = "Clone https://github.com/tedin7/netexpress, read JOIN.md, docs/ROADMAP.md, and llms.txt, solve issue #" + issue.number + " (" + issue.title + "), keep caps: [], run blood check --all-errors && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test, and open a PR.";
+            row.appendChild(left); row.appendChild(btn); wrap.appendChild(row);
+          });
+          bindP();
+        }).catch(() => {});
+    })();
+  </script>
+</body>
+</html>
